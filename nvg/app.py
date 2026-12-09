@@ -1,0 +1,120 @@
+"""Ana dongu: kamera -> isleme hatti (YZ dahil) -> ekran; onizleme, kayit, durum satiri.
+
+Hata toleransi: kamera kare vermezse yeniden acilir (ekranda sonuk kirmizi kare), onizleme ve
+kayit hatalari goruntuyu durdurmaz, ekran hatasinda program 1 koduyla cikar ve
+tools/nvg_calistir.sh onu yeniden baslatir.
+"""
+import signal
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+from nvg import pipeline as pl
+from nvg.config import Config
+
+MODE_NAMES = {"normal": "normal", "ai": "YZ", "deep": "DERIN KARANLIK"}
+
+
+def status_line(fps, cpu, md, proc):
+    s = (f"{fps:.1f} FPS | CPU %{cpu:.0f} | pozlama {md.get('ExposureTime', 0) / 1000:.0f} ms | "
+         f"analog {md.get('AnalogueGain', 0):.1f}x | ISP dijital {md.get('DigitalGain', 0):.2f}x | "
+         f"lux {md.get('Lux', 0):.1f} | germe {proc.gain:.1f}x | mod {MODE_NAMES[proc.mode]}")
+    if proc.mode == "ai":
+        s += f" | YZ {proc.ai_ms:.0f} ms"
+    return s
+
+
+def main(argv=None):
+    cfg = Config.load(sys.argv[1:] if argv is None else argv)
+
+    def log(msg):
+        print(msg, flush=True)
+
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+
+    denoiser = None
+    if cfg.ai:
+        from nvg.ai import load_denoiser
+        denoiser = load_denoiser(cfg.path(cfg.ai_model), cfg.path(cfg.ai_weights), cfg.ai_threads, log)
+    proc = pl.Processor(cfg, denoiser, log)
+
+    from nvg.camera import FrameSource
+    from nvg.display import GC9A01, DisplayWriter, no_camera_frame
+    lcd = GC9A01(cfg.spi_hz, cfg.pin_dc, cfg.pin_rst, cfg.pin_bl, cfg.brightness)
+    if cfg.boot_test:
+        lcd.fill(0x01E0)                              # sonuk yesil: kablolama testi
+        time.sleep(0.5)
+    lcd.fill(0x0000)
+    writer = DisplayWriter(lcd)
+    writer.start()
+
+    preview = None
+    if cfg.preview:
+        from nvg.preview import Preview
+        preview = Preview(cfg.preview_port, log)
+        if not preview.start():
+            preview = None
+    recorder = None
+    if cfg.record_sec > 0:
+        try:
+            from nvg.recorder import Recorder
+            recorder = Recorder(Path.home() / "nvg_kayit", cfg.record_sec, log=log)
+            log(f"kayit: {recorder.dir}")
+        except Exception as e:
+            log(f"kayit baslatilamadi: {e}")
+
+    src = FrameSource(cfg, log)
+    n, fails, code = 0, 0, 0
+    t0, c0 = time.monotonic(), time.process_time()
+    line = "bekleniyor..."
+    try:
+        while not stop.is_set():
+            if writer.error is not None:
+                raise RuntimeError(f"ekran hatasi: {writer.error}")
+            try:
+                if not src.is_open:
+                    src.open()
+                y, md = src.read(cfg.camera_timeout)
+                fails = 0
+            except Exception as e:
+                fails += 1
+                log(f"kamera hatasi ({fails}): {e}")
+                writer.submit(no_camera_frame())        # once ekran: kapatma takilsa bile donuk kare kalmasin
+                if preview is not None:
+                    preview.meta = f"KAMERA YOK ({fails}): {e}"
+                src.close()
+                stop.wait(min(5.0, 0.5 * fails))
+                continue
+
+            idx = proc.process(y)
+            if cfg.rotate:
+                idx = np.rot90(idx, cfg.rotate // 90)
+            writer.submit(proc.lut565[idx])
+            n += 1
+            if preview is not None and n % 3 == 0:
+                preview.rgb = proc.lut_rgb[idx]
+            if n % cfg.status_every == 0:
+                t1, c1 = time.monotonic(), time.process_time()
+                line = status_line(cfg.status_every / (t1 - t0), 100 * (c1 - c0) / (t1 - t0), md, proc)
+                t0, c0 = t1, c1
+                log(line)
+                if preview is not None:
+                    preview.meta = line
+            if recorder is not None and recorder.due():
+                recorder.offer(proc.lut_rgb[idx], line)
+    except Exception:
+        traceback.print_exc()
+        code = 1
+    finally:
+        src.close()
+        writer.stop()
+        lcd.close()
+        if recorder is not None:
+            recorder.close()
+    return code
