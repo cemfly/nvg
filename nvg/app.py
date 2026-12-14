@@ -16,13 +16,19 @@ import numpy as np
 from nvg import pipeline as pl
 from nvg.config import Config
 
-MODE_NAMES = {"normal": "normal", "ai": "YZ", "deep": "DERIN KARANLIK"}
+MODE_NAMES = {"normal": "normal", "ai": "YZ", "deep": "DERIN KARANLIK", "memory": "HAFIZA"}
 
 
-def status_line(fps, cpu, md, proc):
+def status_line(fps, cpu, md, proc, raw=False):
     s = (f"{fps:.1f} FPS | CPU %{cpu:.0f} | pozlama {md.get('ExposureTime', 0) / 1000:.0f} ms | "
          f"analog {md.get('AnalogueGain', 0):.1f}x | ISP dijital {md.get('DigitalGain', 0):.2f}x | "
          f"lux {md.get('Lux', 0):.1f} | germe {proc.gain:.1f}x | mod {MODE_NAMES[proc.mode]}")
+    if raw:
+        s += " | ham"
+    if proc.motion.moving:
+        s += " | hareket"
+    if proc.mode == "memory":
+        s += f" | {proc.memory.core.name} {proc.ai_ms:.0f} ms"
     if proc.mode == "ai":
         s += f" | YZ {proc.ai_ms:.0f} ms"
     return s
@@ -42,7 +48,11 @@ def main(argv=None):
     if cfg.ai:
         from nvg.ai import load_denoiser
         denoiser = load_denoiser(cfg.path(cfg.ai_model), cfg.path(cfg.ai_weights), cfg.ai_threads, log)
-    proc = pl.Processor(cfg, denoiser, log)
+    memory = None
+    if cfg.memory and cfg.raw:
+        from nvg.memory import load
+        memory = load(cfg, log)
+    proc = pl.Processor(cfg, denoiser, log, memory, threaded=True)
 
     from nvg.camera import FrameSource
     from nvg.display import GC9A01, DisplayWriter, no_camera_frame
@@ -72,6 +82,7 @@ def main(argv=None):
     src = FrameSource(cfg, log)
     n, fails, code = 0, 0, 0
     t0, c0 = time.monotonic(), time.process_time()
+    t_prev = 0.0
     line = "bekleniyor..."
     try:
         while not stop.is_set():
@@ -92,7 +103,11 @@ def main(argv=None):
                 stop.wait(min(5.0, 0.5 * fails))
                 continue
 
-            idx = proc.process(y)
+            ts = md.get("SensorTimestamp", 0) / 1e9
+            idx = proc.process(y, min(1.0, ts - t_prev) if 0 < t_prev < ts else 1 / cfg.min_fps,
+                               src.scale)
+            t_prev = ts
+            src.set_motion(proc.motion.short)
             if cfg.rotate:
                 idx = np.rot90(idx, cfg.rotate // 90)
             writer.submit(proc.lut565[idx])
@@ -101,7 +116,7 @@ def main(argv=None):
                 preview.rgb = proc.lut_rgb[idx]
             if n % cfg.status_every == 0:
                 t1, c1 = time.monotonic(), time.process_time()
-                line = status_line(cfg.status_every / (t1 - t0), 100 * (c1 - c0) / (t1 - t0), md, proc)
+                line = status_line(cfg.status_every / (t1 - t0), 100 * (c1 - c0) / (t1 - t0), md, proc, src.raw_on)
                 t0, c0 = t1, c1
                 log(line)
                 if preview is not None:
@@ -112,6 +127,9 @@ def main(argv=None):
         traceback.print_exc()
         code = 1
     finally:
+        proc.close()
+        if memory is not None:
+            memory.core.close()               # NCS2 acik kalirsa sonraki acilista ~12 sn kaybolur
         src.close()
         writer.stop()
         lcd.close()

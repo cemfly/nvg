@@ -6,7 +6,15 @@
 # onnxruntime .venv'de olsa da sistem python3 yeterli: nvg/ai.py onu .venv'den bulur.
 cd "$(dirname "$0")/.." || exit 1
 rm -f "$HOME/nvg_dur"
+# bir sonraki acilista gezi kaydi: touch ~/nvg_gezi_acilista  (o ana kadar goruntu calismaya devam eder)
+[ -f "$HOME/nvg_gezi_acilista" ] && mv "$HOME/nvg_gezi_acilista" "$HOME/nvg_gezi"
 while [ ! -f "$HOME/nvg_dur" ]; do
+  # gezi: bilgisayarsiz ham kayit (tools/ham_veri.py gezi); ~/nvg_gezi silinince goruntuye doner
+  if [ -f "$HOME/nvg_gezi" ]; then
+    python3 -u tools/ham_veri.py gezi >> "$HOME/nvg_ham.log" 2>&1
+    sleep 2
+    continue
+  fi
   python3 -u nvg_v03.py "$@"
   [ -f "$HOME/nvg_dur" ] && break
   echo "$(date '+%F %T') nvg_v03 cikti; 3 sn sonra yeniden baslatiliyor"

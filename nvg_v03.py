@@ -8,9 +8,15 @@ Calistirma (Pi'de, ~/nvg klasorunde):
 Tum ayarlar: nvg/config.py. Acilista otomatik baslatma ve cokunce yeniden baslatma:
 tools/nvg_calistir.sh.
 """
+import os
 import sys
 
 from nvg.app import main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stdout.flush()
+    ncs2 = sys.modules.get("nvg.ncs2")
+    if ncs2 is not None and ncs2.Ncs2Core.opened:
+        os._exit(code)                  # temizlik main'de yapildi; libusb normal cikista cokuyor
+    sys.exit(code)

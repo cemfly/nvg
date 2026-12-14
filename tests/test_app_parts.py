@@ -87,6 +87,140 @@ def test_frame_source_timeout_raises():
     assert not src.is_open
 
 
+class _RawReq:
+    """Y duzlemi 50, ham kare 1000 DN; bad: paketli (beklenmeyen) ham tampon"""
+    def __init__(self, bad):
+        self.bad = bad
+
+    def make_array(self, name):
+        if name == "main":
+            return np.full((360, 240), 50, np.uint8)
+        return np.zeros((1520, 3072), np.uint8) if self.bad else np.full((1520, 2032), 1000, "<u2").view(np.uint8)
+
+    def get_metadata(self):
+        return {"ExposureTime": 66000}
+
+    def release(self):
+        pass
+
+
+class _RawCam(_FakeCam):
+    bad = False
+
+    def wait(self, job, timeout=None):
+        return _RawReq(self.bad)
+
+
+def test_raw_frame_used():
+    from nvg import raw
+    src = FrameSource(Config(raw=True), log=lambda *_: None, factory=_RawCam)
+    src.open()
+    y, _ = src.read()
+    assert src.raw_on and y.dtype == np.float32 and y.shape == (240, 240)
+    assert np.allclose(y, raw.to_y(np.uint32([36000]))[0])
+
+
+def test_raw_bad_buffer_falls_back_to_isp():
+    logs = []
+    cam = _RawCam()
+    cam.bad = True
+    src = FrameSource(Config(raw=True), log=logs.append, factory=lambda: cam)
+    src.open()
+    for _ in range(3):
+        y, _ = src.read()
+        assert y.dtype == np.uint8 and (y == 50).all()
+    assert not src.raw_on and len([m for m in logs if "ham veri" in m]) == 1      # her karede yazmaz
+
+
+class _ExpCam(_FakeCam):
+    """ham sinyal pozlamayla orantili: 66 ms'de siyahin (256.8) 40 DN ustu"""
+    def __init__(self, ms=66, gain=22.0):
+        super().__init__()
+        self.ms, self.gain, self.sent = ms, gain, []
+
+    def set_controls(self, c):
+        self.sent.append(c)
+
+    def wait(self, job, timeout=None):
+        r = _RawReq(False)
+        rng = np.random.default_rng(0)
+        r.make_array = lambda name: np.floor(256.8 + 40 * self.ms / 66 + rng.random((1520, 2032))).astype("<u2").view(np.uint8)
+        r.get_metadata = lambda: {"ExposureTime": self.ms * 1000, "AnalogueGain": self.gain}
+        return r
+
+
+def _src(cam):
+    src = FrameSource(Config(raw=True), log=lambda *_: None, factory=lambda: cam)
+    src.open()
+    return src
+
+
+def test_motion_exposure_keeps_brightness():
+    cam = _ExpCam()
+    src = _src(cam)
+    mean = lambda: float(src.read()[0].mean())
+    long_y = mean()
+    for _ in range(3):
+        src.set_motion(True)
+    assert cam.sent == [{"ExposureTime": 33000}]             # yalniz degisince gonderilir
+    assert mean() == pytest.approx(long_y, abs=0.02)         # kamera henuz gecmedi
+    cam.ms = 33
+    assert mean() == pytest.approx(long_y, abs=0.02)         # gecti: parlaklik ayni
+    src.set_motion(False)
+    assert cam.sent[1:] == [{"ExposureTime": 0}]             # 0: pozlama yine otomatik
+    assert mean() == pytest.approx(long_y, abs=0.02)         # donuste de kararma yok
+    cam.ms = 66
+    mean()
+    cam.ms = 10                                              # yerlesti: duraganda hic olcekleme yok
+    assert mean() < long_y - 5
+
+
+def test_motion_exposure_not_used_in_light():
+    """aydinlikta otomatik pozlama zaten kisa; 33 ms'e sabitlemek onu uzatirdi"""
+    cam = _ExpCam(ms=12, gain=2.0)
+    src = _src(cam)
+    src.read()
+    src.set_motion(True)
+    assert cam.sent == []
+
+
+def test_light_turned_on_while_moving_releases_exposure():
+    cam = _ExpCam()
+    src = _src(cam)
+    src.read()
+    src.set_motion(True)
+    cam.ms, cam.gain = 33, 1.2                               # isik acildi, kazanc dibe indi
+    src.read()
+    src.set_motion(True)
+    assert cam.sent[-1] == {"ExposureTime": 0} and not src.motion
+
+
+def _failing_open(src, fails):
+    """_open yerine: fails(raw_on) dogruysa hata verir"""
+    def op():
+        if fails(src.raw_on):
+            raise RuntimeError("acilamadi")
+        src.cam = _RawCam()
+    src._open = op
+
+
+def test_raw_stream_refused_opens_with_isp():
+    src = FrameSource(Config(raw=True), log=lambda *_: None)
+    _failing_open(src, lambda raw_on: raw_on)
+    src.open()
+    assert not src.raw_on and src.read()[0].dtype == np.uint8
+
+
+def test_camera_unplugged_keeps_raw_for_reconnect():
+    src = FrameSource(Config(raw=True), log=lambda *_: None)
+    _failing_open(src, lambda raw_on: True)
+    with pytest.raises(RuntimeError):
+        src.open()
+    _failing_open(src, lambda raw_on: False)
+    src.open()
+    assert src.raw_on and src.read()[0].dtype == np.float32
+
+
 class _FakeLcd:
     def __init__(self, fail=False, delay=0.0):
         self.fail, self.delay, self.frames = fail, delay, []

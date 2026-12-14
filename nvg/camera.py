@@ -3,6 +3,8 @@ import os
 
 os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:ERROR")
 
+from nvg import raw as rawmod
+
 W = H = 240
 
 
@@ -38,12 +40,21 @@ def square_crop(cam, log=print, timeout=2.0):
 
 
 class FrameSource:
-    """kameradan 240x240 Y (parlaklik) karesi; kare gelmezse TimeoutError.
+    """kameradan 240x240 parlaklik karesi; kare gelmezse TimeoutError. raw_on iken sensorun ham
+    verisinden (float32), degilse ISP'nin Y duzleminden (uint8).
     factory: testler icin sahte kamera ureten fonksiyon."""
 
     def __init__(self, cfg, log=print, factory=None):
         self.cfg, self.log, self._factory = cfg, log, factory
         self.cam = None
+        self.raw_on = cfg.raw
+        self.motion = False
+        self.scale = 1.0               # son karede uygulanan pozlama telafisi
+        self._exp, self._gain = 0, 1.0 # son karenin pozlamasi (us) ve analog kazanci
+        self._long = None              # duragandaki son pozlama x kazanc
+        self._settle = 0               # hareket bitti, uzun pozlama henuz gelmedi: kalan kare hakki
+        if self.raw_on:
+            rawmod.load_native(log)
 
     @property
     def is_open(self):
@@ -53,13 +64,35 @@ class FrameSource:
         if self._factory is not None:
             self.cam = self._factory()
             return
+        try:
+            self._open()
+        except Exception as e:
+            if not self.raw_on:
+                raise
+            self.raw_on = False
+            try:
+                self._open()
+            except Exception:
+                self.raw_on = True       # sorun ham akista degil, kamerada: geri gelince ham denensin
+                raise
+            self._raw_off(e)
+
+    def _raw_off(self, reason):
+        self.raw_on = False
+        self.log(f"ham veri kullanilamiyor, ISP karesine donuldu: {reason}")
+
+    def _open(self):
         from libcamera import Transform
         from picamera2 import Picamera2
         cam = Picamera2(tuning=make_tuning(self.cfg))
         try:
+            raw = {"size": rawmod.SIZE}                # tam gorus acili 2x2 binning, 12 bit
+            if self.raw_on:
+                raw["format"] = "SBGGR12"              # paketsiz: her piksel 16 bitte
             cam.configure(cam.create_video_configuration(
                 main={"size": (W, H), "format": "YUV420"},
-                raw={"size": (2028, 1520)},            # tam gorus acili 2x2 binning, 12 bit
+                raw=raw,
+                buffer_count=4,                        # varsayilan 6: ayar degisikligi ~130 ms daha gec isler
                 transform=Transform(hflip=self.cfg.hflip, vflip=self.cfg.vflip),
                 controls={"FrameDurationLimits": frame_limits(self.cfg)},
             ))
@@ -76,6 +109,35 @@ class FrameSource:
             raise
         self.cam = cam
 
+    def set_motion(self, on):
+        """bas hareketi: pozlamayi motion_ms'e sabitler / yine otomatige birakir (kazanc hep otomatik).
+        Yalniz ham veride (parlaklik farki orada telafi edilir) ve yalniz otomatik pozlama daha
+        uzunken. Hareket surerken isik acilirsa (kazanc dibe inerse) pozlamayi birakir."""
+        if self.cam is None:
+            return
+        short = self.cfg.motion_ms * 1000
+        if self.motion:
+            on = on and not (self._exp <= 1.1 * short and self._gain < 2.0)
+        else:
+            on = on and self.raw_on and self._exp > 1.1 * short
+        if on != self.motion:
+            self.cam.set_controls({"ExposureTime": short if on else 0})
+            self.motion = on
+            self._settle = 0 if on else 30
+
+    def _scale(self):
+        """kisa pozlamadaki isik kaybinin telafisi; en fazla uzun/kisa pozlama orani"""
+        eg = self._exp * self._gain
+        if not eg or not self._long:
+            self._long = eg
+            return 1.0
+        if not self.motion:
+            if self._settle == 0 or eg >= 0.95 * self._long:
+                self._long, self._settle = eg, 0
+                return 1.0
+            self._settle -= 1
+        return min(1000.0 / self.cfg.min_fps / self.cfg.motion_ms, max(1.0, self._long / eg))
+
     def read(self, timeout=2.0):
         job = self.cam.capture_request(wait=False)
         try:
@@ -85,8 +147,17 @@ class FrameSource:
         if req is None:
             raise TimeoutError("kameradan kare gelmedi")
         try:
-            y = req.make_array("main")[:H, :W].copy()   # YUV420'nin Y duzlemi (satir adimi dolgulu)
             md = req.get_metadata()
+            self._exp, self._gain = md.get("ExposureTime", 0), md.get("AnalogueGain", 1.0)
+            y, self.scale = None, 1.0
+            if self.raw_on:
+                try:
+                    self.scale = self._scale()
+                    y = rawmod.from_request(req, self.scale)
+                except Exception as e:
+                    self._raw_off(e)
+            if y is None:
+                y = req.make_array("main")[:H, :W].copy()   # YUV420'nin Y duzlemi (satir adimi dolgulu)
         finally:
             req.release()
         return y, md
@@ -103,3 +174,4 @@ class FrameSource:
             except Exception:
                 pass
         self.cam = None
+        self.motion = False            # yeniden acilan kamera normal tabloyla baslar

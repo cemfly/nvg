@@ -62,19 +62,23 @@ class _Denoiser:
         raise NotImplementedError
 
 
+def onnx_session(path, threads=3):
+    ort = _import_onnxruntime()
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = threads
+    so.inter_op_num_threads = 1
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    # kareler arasinda is parcaciklari bosta donmesin: Pi 4'te CPU %277 -> pil ve isi icin kritik
+    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    so.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+
+
 class OnnxDenoiser(_Denoiser):
     def __init__(self, path, threads=3):
-        ort = _import_onnxruntime()
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = threads
-        so.inter_op_num_threads = 1
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        # kareler arasinda is parcaciklari bosta donmesin: Pi 4'te CPU %277 -> pil ve isi icin kritik
-        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
-        so.add_session_config_entry("session.inter_op.allow_spinning", "0")
-        self.sess = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+        self.sess = onnx_session(path, threads)
         self.inp = self.sess.get_inputs()[0].name
-        self.name = f"onnxruntime {ort.__version__}"
+        self.name = f"onnxruntime {_import_onnxruntime().__version__}"
 
     def _core(self, z):
         return self.sess.run(None, {self.inp: z})[0]

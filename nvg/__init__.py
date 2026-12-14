@@ -4,4 +4,4 @@ Donanim modulleri (display, camera, app) Pi'ye ozgu kutuphaneleri kendi iclerind
 pipeline ve ai PC'de de calisir (egitim ve testler ayni kodu kullanir).
 """
 
-__version__ = "0.1"
+__version__ = "0.5"

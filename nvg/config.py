@@ -28,10 +28,23 @@ class Config:
     fps: int = 20                  # aydinlikta kare hizi (pozlama en fazla 1/fps)
     min_fps: int = 15              # karanlikta pozlama 1/min_fps'e uzar
     max_analog: float = 22.26      # IMX477 analog kazanc siniri
+    raw: bool = False              # sensorun 12 bit ham verisi (nvg/raw.py); olmazsa ISP karesine doner
     camera_timeout: float = 2.0    # bu kadar saniye kare gelmezse kamera yeniden acilir
     # isleme
     auto_gain: bool = True
     max_gain: float = 16.0         # normal modda germe tavani
+    align: bool = True             # bas hareketinde ortalamalari faz korelasyonuyla yeni kareye hizala
+    align_max: int = 60            # bundan buyuk kayma guvenilmez sayilir (hizalanmaz)
+    motion: bool = True            # bas donerken kisa pozlama (yalniz ham veride) ve YZ'siz hizli mod
+    motion_ms: int = 33            # hareketliyken en uzun pozlama; bulanikligi yariya indirir
+    motion_on: float = 60.0        # px/sn (~11 derece/sn) ustu hareketli
+    motion_off: float = 25.0       # px/sn altinda motion_hold sn kalinca duragan
+    motion_hold: float = 0.3
+    motion_exp_hold: float = 3.0   # kisa pozlama hareketten sonra bu kadar surer (kamera ~0.5 sn'de gecebiliyor)
+    local_contrast: bool = True    # yerel kontrast (gurultuyu buyutmez)
+    detail: float = 1.8            # ayrinti carpani (1 = etkisiz)
+    base: float = 0.7              # buyuk olcekli aydinlik farki carpani (1 = etkisiz)
+    dither: bool = True            # 64 yesil basamaktaki bantlanmayi kirar
     row_fix: bool = True
     row_fix_gain: float = 3.0      # satir duzeltme bu germenin ustunde
     deep_dark: bool = True         # YZ yoksa klasik derin karanlik modu (yavas EMA + 3x3)
@@ -41,10 +54,20 @@ class Config:
     ai: bool = False
     ai_on: float = 8.0             # sahne bundan fazla germe isterse YZ acilir
     ai_off: float = 6.0            # bunun altinda kapanir
+    ai_max_need: float = 60.0      # bundan karanlikta klasik derin mod YZ'den iyi (14 Ara 2026 olcumu); 0.75 katinda geri doner
     ai_threads: int = 3
     ai_max_ms: float = 90.0        # YZ adimi ortalamada bundan uzun surerse YZ kapanir
     ai_model: str = "models/nvg_denoise.onnx"
     ai_weights: str = "models/nvg_denoise.npz"
+    # hafizali model (0.5): yalniz ham veride; once NCS2, olmazsa islemci, olmazsa klasik modlar
+    memory: bool = False
+    memory_on: float = 3.0         # sahne bundan fazla germe isterse acilir
+    memory_off: float = 2.0
+    memory_model: str = "models/nvg_hafiza_294.onnx"       # NCS2'de calisan
+    memory_spare: str = "models/nvg_hafiza_98.onnx"        # islemcide calisan yedek
+    dark_map: str = "models/karanlik.npz"                   # sensorun sabit deseni (lens kapali kayit, ai/ham_bak.py)
+    ncs2: bool = True
+    ncs2_lib: str = "~/ncs2/lib"
     # yan ozellikler
     preview: bool = True           # http://<pi-ip>:<preview_port>
     preview_port: int = 8000
@@ -53,7 +76,7 @@ class Config:
 
     def path(self, p):
         """goreli yollari proje kokune gore cozer"""
-        p = Path(p)
+        p = Path(p).expanduser()
         return p if p.is_absolute() else ROOT / p
 
     @classmethod

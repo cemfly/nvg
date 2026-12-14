@@ -15,6 +15,7 @@ from nvg import pipeline as pl
 
 K = 10                         # dizideki kare sayisi (yavas EMA 0.8 bunda oturur: ilk kare payi %13)
 DEEP_BOX = 3                   # klasik derin mod = yavas EMA'nin 3x3 ortalamasi (karsilastirma icin)
+ALIGN = True                   # Config.align ile ayni olmali: ortalamalar her karede hizalanir
 
 
 # ---------------------------------------------------------------- temiz goruntuler
@@ -115,6 +116,9 @@ def make_sample(noisy_frames, clean_last):
         if acc is None:
             acc, slow = y.copy(), y.copy()
         else:
+            if ALIGN:                                  # calisma anindaki hizalamanin aynisi
+                d = pl.estimate_shift(acc, y)
+                acc, slow = pl.shift_fill(acc, *d, y), pl.shift_fill(slow, *d, y)
             acc_prev = acc.copy()
             acc += (1.0 - pl.ALPHA) * (y - acc)
             slow += (1.0 - pl.ALPHA_SLOW) * (y - slow)

@@ -12,7 +12,7 @@ function Invoke-Checked([string]$what, [scriptblock]$cmd) {
 
 Invoke-Checked "klasor" { ssh.exe $Pi "mkdir -p ~/nvg/nvg ~/nvg/tools ~/nvg/models ~/nvg/wheels" }
 Invoke-Checked "nvg_v03.py" { scp.exe -q "$root\nvg_v03.py" "${Pi}:~/nvg/" }
-Invoke-Checked "nvg/" { scp.exe -q (Get-ChildItem "$root\nvg\*.py").FullName "${Pi}:~/nvg/nvg/" }
+Invoke-Checked "nvg/" { scp.exe -q (Get-ChildItem "$root\nvg\*.py", "$root\nvg\*.c").FullName "${Pi}:~/nvg/nvg/" }
 Invoke-Checked "tools/" { scp.exe -q (Get-ChildItem "$root\tools\*.py", "$root\tools\*.sh").FullName "${Pi}:~/nvg/tools/" }
 $models = Get-ChildItem "$root\models\*.onnx", "$root\models\*.npz" -ErrorAction SilentlyContinue
 if ($models) { Invoke-Checked "models/" { scp.exe -q $models.FullName "${Pi}:~/nvg/models/" } }
