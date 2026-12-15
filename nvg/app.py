@@ -63,6 +63,10 @@ def main(argv=None):
     lcd.fill(0x0000)
     writer = DisplayWriter(lcd)
     writer.start()
+    overlay = None
+    if cfg.osd:
+        from nvg.overlay import Overlay, text as osd_text
+        overlay = Overlay(scale=cfg.osd_scale, color=cfg.color)
 
     preview = None
     if cfg.preview:
@@ -83,6 +87,7 @@ def main(argv=None):
     n, fails, code = 0, 0, 0
     t0, c0 = time.monotonic(), time.process_time()
     t_prev = 0.0
+    fps_now = None
     line = "bekleniyor..."
     try:
         while not stop.is_set():
@@ -110,13 +115,17 @@ def main(argv=None):
             src.set_motion(proc.motion.short)
             if cfg.rotate:
                 idx = np.rot90(idx, cfg.rotate // 90)
-            writer.submit(proc.lut565[idx])
+            frame = proc.lut565[idx]
+            if overlay is not None:
+                overlay.draw(frame, osd_text(proc.mode, fps_now))
+            writer.submit(frame)
             n += 1
             if preview is not None and n % 3 == 0:
                 preview.rgb = proc.lut_rgb[idx]
             if n % cfg.status_every == 0:
                 t1, c1 = time.monotonic(), time.process_time()
-                line = status_line(cfg.status_every / (t1 - t0), 100 * (c1 - c0) / (t1 - t0), md, proc, src.raw_on)
+                fps_now = cfg.status_every / (t1 - t0)
+                line = status_line(fps_now, 100 * (c1 - c0) / (t1 - t0), md, proc, src.raw_on)
                 t0, c0 = t1, c1
                 log(line)
                 if preview is not None:

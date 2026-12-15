@@ -69,6 +69,8 @@ class Config:
     ncs2: bool = True
     ncs2_lib: str = "~/ncs2/lib"
     # yan ozellikler
+    osd: bool = True               # ekranin altinda kucuk yazi: mod ve FPS
+    osd_scale: int = 2             # yazi boyu: 3x5 piksel harfin kac kati (2 -> 10 piksel)
     preview: bool = True           # http://<pi-ip>:<preview_port>
     preview_port: int = 8000
     record_sec: float = 0.0        # >0: bu kadar saniyede bir ekran goruntusu + durum ~/nvg_kayit/
