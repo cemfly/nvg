@@ -71,7 +71,7 @@ def test_tracker_same_pose():
         a, b = track.Tracker(), fast.FastTracker()
         p, q = a.find(m, c, v), b.find(m, c, v)
         assert np.abs(np.array(p) - q)[:2].max() < .02 and np.abs(np.array(p) - q)[2:].max() < 2e-4
-        assert a.lost == b.lost == 0 and abs(a.score - b.score) < .01
+        assert a.lost == b.lost == 0 and abs(a.score - b.score) < .01 and abs(a.jerk - b.jerk) < .02
 
 
 def test_gate_planes_fuse():

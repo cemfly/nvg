@@ -47,13 +47,13 @@ def row_fix(s):
 class FastTracker(track.Tracker):
     def __init__(self):
         super().__init__()
-        self.st, self.pose = np.zeros(5, np.float32), np.zeros(6, np.float32)
+        self.st, self.pose = np.zeros(6, np.float32), np.zeros(6, np.float32)
 
     def find(self, mem, cur, var, base=track.STILL):
-        self.st[:3] = *self.vel, self.lost
+        self.st[:] = *self.vel, self.lost, 0, 0, self.jerk
         ok = _lib.nvg_track(mem, cur, var, np.float32(base), self.st, self.pose)
         self.vel, self.lost = (float(self.st[0]), float(self.st[1])), int(self.st[2])
-        self.score, self.z = float(self.st[3]), float(self.st[4])
+        self.score, self.z, self.jerk = (float(v) for v in self.st[3:])
         return tuple(float(v) for v in self.pose) if ok else None
 
 

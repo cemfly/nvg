@@ -299,8 +299,10 @@ static void solve4(double H[4][4], double *b)
     }
 }
 
-/* kabadan inceye agirlikli Gauss-Newton: nvg.track.refine */
-static void refine(const float *m, const float *c, const float *var, float *pose)
+/* kabadan inceye agirlikli Gauss-Newton: nvg.track.refine. pred: beklenen konum, info: olcumun y, x bilgisi */
+#define TURN_W (1 / (.004 * .004))
+#define ZOOM_W (1 / (.0025 * .0025))
+static void refine(const float *m, const float *c, const float *var, float *pose, const float *pred, float jerk, float *info)
 {
     static float ms[3][NN], cs[3][NN], vs[3][NN], s[NN], gy[NN], gx[NN], e[NN], z[NN];
     static const int steps[3] = {3, 3, 4};
@@ -346,8 +348,11 @@ static void refine(const float *m, const float *c, const float *var, float *pose
                     for (int j = i; j < 4; j++) H[i][j] += a[q++];
                 for (int i = 0; i < 4; i++) b[i] += a[10 + i];
             }
-            double pr = n * n / 12.0;
-            H[0][0] += .08, H[1][1] += .08, H[2][2] += .08 * pr, H[3][3] += .2 * pr;
+            double w[4] = {k / jerk * k / jerk, k / jerk * k / jerk, TURN_W, ZOOM_W};
+            double off[4] = {(at[0] - pred[0]) / k, (at[1] - pred[1]) / k, (at[2] - at[4]) / 2 - (pred[2] - pred[4]) / 2,
+                             (at[3] + at[5]) / 2 - (pred[3] + pred[5]) / 2};
+            info[0] = (float)H[0][0], info[1] = (float)H[1][1];
+            for (int i = 0; i < 4; i++) H[i][i] += w[i], b[i] += w[i] * off[i];
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < i; j++) H[i][j] = H[j][i];
             solve4(H, b);
@@ -359,7 +364,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
     for (int i = 0; i < 6; i++) pose[i] = (float)at[i];
 }
 
-/* bir izleme adimi. st: vy, vx, kayip, uyum, z; base: hafiza izgarasina gore son konum. Doner: 1 konum bulundu
+/* bir izleme adimi. st: vy, vx, kayip, uyum, z, jerk; base: hafiza izgarasina gore son konum. Doner: 1 konum bulundu
    ya da surduruldu (pose), 0 hafiza silinsin */
 API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
 {
@@ -394,7 +399,12 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
         }
     memcpy(pose, base, 6 * sizeof(float));
     pose[0] = by, pose[1] = bx;
-    refine(m, c, var, pose);
+    float pred[6], info[2], far;
+    memcpy(pred, base, sizeof pred);
+    pred[0] += st[0], pred[1] += st[1];
+    far = MAX(fabsf(by - pred[0]), fabsf(bx - pred[1]));                       /* ani hareket: gecmise guvenme */
+    float jerk = far > 3 * st[5] + 1 ? 16.0f : st[5];
+    refine(m, c, var, pose, pred, jerk, info);
     double mean = 0;
     for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
     fit(m, c, N, iclip((int)rintf(pose[0]), -MAXS, MAXS), iclip((int)rintf(pose[1]), -MAXS, MAXS), (float)(mean / NN), 1, f);
@@ -402,6 +412,12 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS;
     for (int i = 2; i < 6; i++) sane &= fabsf(pose[i]) < .15f;
     if (sane && f[0] >= .45f && f[1] >= 6.0f) {
+        float miss = 0, j2 = st[5] * st[5];
+        for (int i = 0; i < 2; i++) {
+            float q = 1 / MAX(info[i], 1e-3f), t = (pose[i] - pred[i]) * (1 + q / (jerk * jerk));
+            miss += MAX(t * t - q, 0.0f) / 2;
+        }
+        st[5] = CLIP(sqrtf(j2 + (miss > j2 ? .6f : .15f) * (miss - j2)), .25f, 4.0f);
         st[0] = pose[0] - base[0], st[1] = pose[1] - base[1], st[2] = 0;
         return 1;
     }

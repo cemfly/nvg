@@ -16,6 +16,8 @@ from nvg.pipeline import _half, big_blur, box_blur
 LEVELS = (2, 1, 0)                 # 60, 120, 240 piksel
 STEPS = (4, 3, 3)
 MAX_SHIFT = 60
+JERK = (0.25, 4.0)                 # hizin kareden kareye degisme payi (piksel): kendini ayarlar, bu sinirlarda
+TURN_STD, ZOOM_STD = 0.004, 0.0025 # yatma ve yaklasmanin kare basina olagan degisimi
 STILL = (0.0,) * 6
 Z_MIN = 6.0                        # eslesmenin gurultuden ayrilma derecesi (std): altinda hareket olculemez
 FIT_MIN = 0.45                     # dogru hizada ~1, yanlista ~0
@@ -131,8 +133,10 @@ def search(m, c, count=3):
     return out
 
 
-def refine(m, c, var, pose):
-    """kabadan inceye agirlikli Gauss-Newton. m, c: bant gecirilmis; var: hafizanin gurultu varyansi"""
+def refine(m, c, var, pose, pred, jerk):
+    """kabadan inceye agirlikli Gauss-Newton. m, c: bant gecirilmis; var: hafizanin gurultu varyansi.
+    pred: onceki hizla beklenen konum. Olcumun bilgisi (H) azsa sonuc ona dogru cekilir, coksa etkisi kalmaz.
+    Doner: konum, (olcumun y ve x bilgisi)"""
     ms, cs, vs = [m], [c], [var]
     for _ in range(max(LEVELS)):
         ms.append(_half(ms[-1])), cs.append(_half(cs[-1])), vs.append(_half(vs[-1]) / 4)
@@ -145,7 +149,7 @@ def refine(m, c, var, pose):
         gy, gx = np.zeros_like(s), np.zeros_like(s)
         gy[1:-1], gx[:, 1:-1] = (s[2:] - s[:-2]) / 2, (s[:, 2:] - s[:, :-2]) / 2
         A = np.stack([gy, gx, gy * X - gx * Y, gy * Y + gx * X]).reshape(4, -1)
-        prior = np.diag(np.float64([0.02, 0.02, 0.02 * n * n / 12, 0.05 * n * n / 12])) * 4  # bilgi yoksa kipirdama
+        prior = np.float64([(k / jerk) ** 2, (k / jerk) ** 2, TURN_STD ** -2, ZOOM_STD ** -2])
         for _ in range(steps):
             e = resample(q, dy / k, dx / k, *lin) - t
             z2 = (9 * box_blur(e, 3) ** 2 / noise)
@@ -153,15 +157,18 @@ def refine(m, c, var, pose):
             lim = (n - 1) / 2 - 1
             ok = (np.abs(uy) <= lim) & (np.abs(ux) <= lim)
             wt = (ok / (noise * (1 + z2 / 9.0) ** 2)).ravel()
-            H = (A * wt) @ A.T + prior
-            d = -np.linalg.solve(H, (A * wt) @ e.ravel())
+            H = (A * wt) @ A.T
+            info = H[0, 0], H[1, 1]
+            off = np.float64([(dy - pred[0]) / k, (dx - pred[1]) / k, (lin[0] - lin[2]) / 2 - (pred[2] - pred[4]) / 2,
+                              (lin[1] + lin[3]) / 2 - (pred[3] + pred[5]) / 2])
+            d = -np.linalg.solve(H + np.diag(prior), (A * wt) @ e.ravel() + prior * off)
             d[:2] = np.clip(d[:2], -2, 2)
             dy, dx = dy + k * d[0], dx + k * d[1]
             th, zm = np.clip(d[2:], -.03, .03)
             lin = [lin[0] + th, lin[1] + zm, lin[2] - th, lin[3] + zm]
             if np.abs(d[:2]).max() < 0.02 and np.abs(d[2:]).max() * n < 0.04:
                 break
-    return tuple(float(v) for v in (dy, dx, *lin))
+    return tuple(float(v) for v in (dy, dx, *lin)), info
 
 
 class Tracker:
@@ -169,7 +176,7 @@ class Tracker:
     base: son karenin hafiza izgarasina gore konumu; vel: kareler arasi hareket (piksel)"""
 
     def __init__(self):
-        self.vel, self.lost, self.score, self.z = (0.0, 0.0), 0, 0.0, 0.0
+        self.vel, self.lost, self.score, self.z, self.jerk = (0.0, 0.0), 0, 0.0, 0.0, 1.0
 
     def find(self, mem, cur, var, base=STILL):
         m, c = _band(np.float32(mem)), _band(np.float32(cur))
@@ -177,11 +184,20 @@ class Tracker:
         cand = {(int(round(by + self.vel[0])), int(round(bx + self.vel[1]))), (0, 0), *search(m, c)}
         near = {(y + i, x + j) for y, x in cand for i, j in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
         best = max(near, key=lambda d: fit(m, c, *d, st=3)[1])
-        pose = refine(m, c, var, (float(best[0]), float(best[1]), *lin))
+        pred = (by + self.vel[0], bx + self.vel[1], *lin)
+        far = max(abs(best[0] - pred[0]), abs(best[1] - pred[1])) > 3 * self.jerk + 1      # ani hareket: gecmise guvenme
+        jerk = JERK[1] * 4 if far else self.jerk
+        pose, info = refine(m, c, var, (float(best[0]), float(best[1]), *lin), pred, jerk)
         n = tuple(int(np.clip(round(v), -MAX_SHIFT, MAX_SHIFT)) for v in pose[:2])
         self.score, self.z = fit(m, c, *n, noise=float(np.mean(var)), st=1)
         sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and max(abs(v) for v in pose[2:]) < .15
         if sane and self.score >= FIT_MIN and self.z >= Z_MIN:
+            miss = 0.0                                   # hizin olculen degisimi (tahmine cekilmeden onceki hali)
+            for i in (0, 1):
+                raw = (pose[i] - pred[i]) * (1 + 1 / (jerk ** 2 * max(info[i], 1e-3)))
+                miss += max(raw ** 2 - 1 / max(info[i], 1e-3), 0.0) / 2
+            up = miss > self.jerk ** 2
+            self.jerk = float(np.clip((self.jerk ** 2 + (.6 if up else .15) * (miss - self.jerk ** 2)) ** .5, *JERK))
             self.lost, self.vel = 0, (pose[0] - by, pose[1] - bx)
             return pose
         self.lost += 1
