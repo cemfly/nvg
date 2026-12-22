@@ -33,7 +33,7 @@ def test_picture_is_steady_across_light_and_exposure_changes():
     rng, e = np.random.default_rng(0), G.Engine(_cfg(), log=lambda *_: None)
     m = []
     for i in range(60):
-        us, g = (66351, 21.787) if i < 30 else (33000, 21.787) if i < 45 else (33000, 11.0)
+        us, g = (66351, 21.787) if i < 26 else (133000, 21.787) if i < 38 else (33000, 21.787) if i < 48 else (33000, 11.0)
         idx = e.process(_dn(rng, i, us, g), us, g)
         m.append(float(idx[60:180, 60:180].mean()) / 16)
     assert idx.dtype == np.uint16 and idx.max() < len(e.lut565) and e.lut_rgb[idx].shape == (240, 240, 3)
@@ -95,6 +95,26 @@ def test_exposure_is_not_shortened_in_the_dark():
             e.process(_dn(rng, 12 * i % 60, amp=amp), None, None, 1 / 15)
             e.motion.moving, e.motion._since = True, 0.0
         assert e.short is want and (e.tone.light > 1.5) is want
+
+
+def test_long_exposure_only_when_dark_and_still():
+    """karanlikta kafa 2 sn duruyorsa uzun pozlama; kafa donunce hemen, isikta hic"""
+    for amp, want in ((.05, True), (1.0, False)):
+        rng, e = np.random.default_rng(6), G.Engine(_cfg(core_long_ms=133), log=lambda *_: None)
+        still, turn = [], []
+        for i in range(40):
+            e.process(_dn(rng, 0, amp=amp), None, None, 1 / 15)
+            still.append(e.long)
+        assert not any(still[:20]) and still[-1] is want
+        for i in range(8):
+            e.motion.update((0, 5), 1 / 15)                  # 75 px/sn
+            e.process(_dn(rng, 0, amp=amp), None, None, 1 / 15)
+            turn.append(e.long)
+        assert not any(turn[1:])
+    rng, e = np.random.default_rng(6), G.Engine(_cfg(), log=lambda *_: None)
+    for i in range(40):
+        e.process(_dn(rng, 0, amp=.05), None, None, 1 / 15)
+    assert not e.long                                        # ayar verilmedikce kapali
 
 
 def test_missing_table_means_classic_modes():

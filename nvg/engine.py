@@ -14,6 +14,8 @@ from nvg.pipeline import Motion, build_luts, row_fix
 
 DIM, LIT = 1.2, 1.8                # DN: sahne bundan karanliksa donerken de pozlama kisaltilmaz (22 Ara 2026: 66 ms,
                                    # karanlikta her hizda 33 ms'den 1.4-3.8 kat iyi; aydinlikta 12 derece/sn ustunde 33 ms iyi)
+STILL_FOR, STILL_MAX = 2.0, 20.0   # uzun pozlama: kafa bu kadar sn, bu hizin (px/sn) altinda kalinca. 22 Ara 2026, 133 ms:
+                                   # bugunku karanlikta 1.2, ceyrek isikta 1.6, 1/16'da 3 kat; yavas donuste (28 px/sn) 0.93
 REST = 30.0                        # yavaslayan ag bu kadar saniye dinlendirilir, sonra yeniden denenir
 WATCH = 20                         # yavaslik karari icin en az kare
 
@@ -35,7 +37,7 @@ class Engine:
         self.dither = tone.dither() if cfg.dither else np.zeros((240, 240), np.float32)
         self.lut565, self.lut_rgb = build_luts(1.0, 0.0, 1.0, cfg.color)
         self.motion = Motion(cfg)
-        self.lit = False
+        self.lit, self.still = False, 0.0                          # still: kafanin durdugu sure (sn)
         self.core_ms = self.net_ms = 0.0
         self._net_frames, self._rest_until = 0, None
         self._use(net is not None)
@@ -82,6 +84,11 @@ class Engine:
         """kafa donerken kisa pozlama isteniyor mu"""
         return self.lit and self.motion.short
 
+    @property
+    def long(self):
+        """karanlikta kafa duruyorken uzun pozlama isteniyor mu"""
+        return self.cfg.core_long_ms * self.cfg.min_fps > 1000 and not self.lit and self.still >= STILL_FOR
+
     # ---- kare
     def process(self, dn, us, gain, dt=1 / 15):
         """dn: siyahin ustundeki DN (float32); us, gain: karenin pozlamasi ve analog kazanci"""
@@ -107,6 +114,7 @@ class Engine:
         if self.cfg.motion:
             tr = self.core.tracker
             self.motion.update(None if tr.lost else tr.vel, dt)
+            self.still = self.still + dt if self.motion.speed < STILL_MAX and not tr.lost else 0.0
         idx = self.tone.index(clean, *par, self.core.sigma, self.dither)
         self.lit = self.tone.light > (DIM if self.lit else LIT)
         ms = (self.clock() - t) * 1000.0
