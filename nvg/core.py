@@ -20,7 +20,8 @@ SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hat
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
 BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kadar piksel bulaniksa guveni dusurulur
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
-LIGHT_MAX, LIGHT_Z, LIGHT_MIN = 0.06, 3.0, 1.0    # isik titremesi: karede en cok bu oran; tek blogun anlamliligi; en az isaret (DN)
+LIGHT_MAX, LIGHT_Z, LIGHT_MIN = 0.06, 3.0, 1.0    # isik titremesi, tek blok: en cok bu oran; anlamlilik; en az isaret (DN)
+LIGHT_WIDE, LIGHT_RATE = 0.15, 0.10               # butun kare + bant: en cok bu oran; hafiza yeni isiga kare basina bu payla yaklasir
 SPECK, SPECK_KEEP = 5.0, 0.25                     # komsularinin hepsini bundan az (gurultu) asan yalniz piksel benektir
 HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
@@ -53,9 +54,11 @@ def unvst(v, k, r):
 
 
 def light_ratio(m, d, sd):
-    """isigin orani (B, B): once butun karenin, sonra yatay bantlarin (lambanin 100 Hz titremesi satir satir okumada
-    bant olur), en son tek tek bloklarin kaymasi. m: isaret, d: ortanca fark, sd: d'nin gurultusu; blok basina.
-    Cok blok birlikte olctugu icin 0.01 gurultu birimlik kayma bile gorulur; hareketli nesnenin bloklari sayilmaz"""
+    """isigin degisimi (B, B): hafizanin ve karenin carpanlari. Once butun kare, sonra yatay bantlar (lambanin 100 Hz
+    titremesi satir satir okumada bant olur), en son tek tek bloklar olculur. m: isaret, d: ortanca fark, sd: d'nin
+    gurultusu; blok basina. Cok blok birlikte olctugu icin 0.01 gurultu birimlik kayma bile gorulur; hareketli nesnenin
+    bloklari sayilmaz. Kare ve bant degisimi kareden cikarilir (ekran titremez), hafiza ona yavasca yaklasir. Blok
+    degisimi kareden cikarilmaz, hafizaya eklenir: iri, sonuk bir insan isik sanilsa bile ekrandan silinmez"""
     a, b, n = np.maximum(m, 0) / sd, d / sd, len(m)                    # b = a * oran + N(0, 1)
     g, h = 0.0, np.zeros(n)
     for _ in range(4):
@@ -68,28 +71,32 @@ def light_ratio(m, d, sd):
         info = (w * a).sum(axis=1)
         h = (w * b).sum(axis=1) / (info + 1)
     h *= max(0.0, 1 - (n - 2) / max((h * h * info).sum(), 1e-6))       # James-Stein: bant yoksa 0'a iner
-    o = g + h[:, None]
+    wide = np.clip(g + h, -LIGHT_WIDE, LIGHT_WIDE)[:, None]
     z = b - a * h[:, None]
     p = np.pad(np.where((np.abs(z) > LIGHT_Z) & (m > LIGHT_MIN), z * sd / np.maximum(m, LIGHT_MIN), 0.0), 1, mode="edge")
-    o = o + np.median(np.stack([p[1 + i:1 + n + i, 1 + j:1 + n + j] for i in (-1, 0, 1) for j in (-1, 0, 1)]), axis=0)
-    return np.float32(np.clip(1 + o, 1 - LIGHT_MAX, 1 + LIGHT_MAX))
+    own = np.median(np.stack([p[1 + i:1 + n + i, 1 + j:1 + n + j] for i in (-1, 0, 1) for j in (-1, 0, 1)]), axis=0)
+    own = np.clip(own, -LIGHT_MAX, LIGHT_MAX)
+    keep = 1 + LIGHT_RATE * wide + own
+    return np.float32(keep), np.float32(keep / (1 + wide + own))
 
 
 def match_light(mem, cur, var, k, r):
-    """isigin titremesi mekanda yumusaktir, nesne keskin kenarli ve yereldir. 16x16 bloklarda ortanca farktan bulunan
-    oran (en cok %6) hafizaya uygulanir: hafiza isigi izler, kapi bosuna acilmaz, nesne saklanmaz.
+    """hafiza ile kareyi ayni isiga getirir; doner: (hafiza, kare). Isigin titremesi mekanda yumusaktir, nesne keskin
+    kenarli ve yereldir: 16x16 bloklarin ortanca farkindan ayrilir. Boylece kapi titreme icin bosuna acilmaz.
     22 Ara 2026, gercek kayitlar: yalniz bloklarla 0.47 gurultu biriminden kucuk kayma gorulmuyordu, kapi onu kovaliyordu;
-    kare ve bant olcumuyle bosuna acilan kapi sifirlandi (k8 puani 568 -> 862)"""
-    lin = unvst(mem, k, r)
+    kare ve bant olcumuyle sifirlandi (k8 puani 568 -> 862). Titreme kareden cikarilinca ekran %15-40 daha sakin"""
+    lin, new = unvst(mem, k, r), unvst(cur, k, r)
     q = lambda a: a[::2, ::2].reshape(15, 8, 15, 8).transpose(0, 2, 1, 3).reshape(15, 15, 64)      # noqa: E731
-    m, d = q(lin).mean(axis=2), np.median(q(unvst(cur, k, r) - lin), axis=2)
-    g = light_ratio(m, d, 1.25 / 8 * np.sqrt((k * np.maximum(m, 0) + r * r) * (1 + q(var).mean(axis=2))))
+    m, d = q(lin).mean(axis=2), np.median(q(new - lin), axis=2)
+    ratio = light_ratio(m, d, 1.25 / 8 * np.sqrt((k * np.maximum(m, 0) + r * r) * (1 + q(var).mean(axis=2))))
     x = np.clip((np.arange(240, dtype=np.float32) + .5) / 16 - .5, 0, 14)
     i = np.minimum(x.astype(np.intp), 13)
-    f = (x - i).astype(np.float32)
-    g = g[i] + f[:, None] * (g[i + 1] - g[i])
-    g = g[:, i] + f * (g[:, i + 1] - g[:, i])
-    return vst(np.where(lin > 0, lin * g, lin), k, r)
+    f, out = (x - i).astype(np.float32), []
+    for v, g in zip((lin, new), ratio):
+        g = g[i] + f[:, None] * (g[i + 1] - g[i])
+        g = g[:, i] + f * (g[:, i + 1] - g[:, i])
+        out.append(vst(np.where(v > 0, v * g, v), k, r))
+    return out
 
 
 def slope(m):
@@ -243,7 +250,7 @@ class Core:
             self._set_blur(self.speed * share)
         else:
             self._match_blur(share)
-            self.mem = match_light(self.mem, moved, self.var, k, r)
+            self.mem, moved = match_light(self.mem, moved, self.var, k, r)
         g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed)
         dg = ds = dr = 0.0
         if self.net is not None:

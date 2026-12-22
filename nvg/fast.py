@@ -65,7 +65,7 @@ class FastCore(C.Core):
         self.lib = load()
         super().__init__(table, net)
         self.tracker = FastTracker()
-        self.light = np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN])
+        self.light = np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN, C.LIGHT_WIDE, C.LIGHT_RATE])
         self.par5 = np.float32([C.MIN_WEIGHT, C.PERSIST, C.PERSIST_G, C.ADOPT, C.R_MAX])
         self.g0, self.zero = new(), np.zeros((240, 240), np.float32)
         self.inp = new(1, 32, 120, 120)

@@ -147,49 +147,71 @@ def test_gate_planes_fuse():
     _near(out, f, 2e-3, share=1e-3)                        # tablo hucre sinirinda yuvarlama
 
 
-def test_light_flicker_is_followed_but_objects_are_not_absorbed():
-    rng, lin, var = np.random.default_rng(1), np.ascontiguousarray(_look(_scene(), 0, 0)) * 5 + 30, np.full((240, 240), .02, np.float32)
-    mem = np.ascontiguousarray(C.vst(lin, K, R))
+LIGHT = np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN, C.LIGHT_WIDE, C.LIGHT_RATE])
+
+
+def _light(mem, x, var):
+    """(hafizanin, karenin) carpani; C ile numpy ayni sonucu vermeli"""
+    a, b = mem.copy(), x.copy()
+    fast._lib.nvg_match_light(a, b, var, K, R, LIGHT)
+    for got, want in zip((a, b), C.match_light(mem, x, var, K, R)):
+        _near(got, want, 2e-3)
+    return C.unvst(a, K, R) / C.unvst(mem, K, R), C.unvst(b, K, R) / C.unvst(x, K, R)
+
+
+def _lit(lin, gain, rng):
+    return C.vst(np.float32(lin * gain + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R)
+
+
+def _bright(amp=1.0, floor=20.0):
+    lin = np.ascontiguousarray(_look(_scene(), 0, 0)) * np.float32(amp) + np.float32(floor)
+    return lin, np.ascontiguousarray(C.vst(lin, K, R)), np.full((240, 240), .02, np.float32)
+
+
+def test_light_flicker_is_matched_but_objects_are_not_absorbed():
+    rng, (lin, mem, var) = np.random.default_rng(1), _bright(5, 30)
     for gain in (1.0, 1.04, np.linspace(.96, 1.05, 240)[:, None]):
-        x = C.vst(np.float32(lin * gain + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R)
+        x = _lit(lin, gain, rng)
         x[100:130, 60:72] += 8                              # yuruyen insan
-        a, b = C.match_light(mem, x, var, K, R), mem.copy()
-        fast._lib.nvg_match_light(b, x, var, K, R, np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN]))
-        _near(b, a, 2e-3)
-        left = C.unvst(b, K, R) / (lin * gain)              # telafiden sonra kalan oran: 1 olmali
+        m, f = _light(mem, x, var)
+        left = m / (f * gain)                               # eslemeden sonra hafiza ile karenin isik orani: 1 olmali
         assert np.abs(np.median(left, axis=1) - 1).max() < .025
         assert abs(np.median(left[100:130, 60:72]) - 1) < .025          # nesnenin altindaki zemin nesneye boyanmaz
 
 
-def _light(mem, x, var):
-    b = mem.copy()
-    fast._lib.nvg_match_light(b, x, var, K, R, np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN]))
-    _near(b, C.match_light(mem, x, var, K, R), 2e-3)
-    return b
-
-
-def test_small_light_drift_is_followed_without_inventing_bands():
-    """lambanin %1'lik kaymasi tek blokta gurultuye gomulu, butun karede degil. Kayma yokken goruntu oynamamali"""
-    rng, var = np.random.default_rng(2), np.full((240, 240), .02, np.float32)
-    lin = np.ascontiguousarray(_look(_scene(), 0, 0)) + 20
-    mem = np.ascontiguousarray(C.vst(lin, K, R))
+def test_small_light_drift_is_seen_without_inventing_bands():
+    """lambanin %1'lik kaymasi tek blokta gurultuye gomulu, butun karede degil"""
+    rng, (lin, mem, var) = np.random.default_rng(2), _bright()
     band = 1 + .02 * np.sin(np.arange(240) / 25)[:, None]
     for gain, most in ((1.005, .001), (.985, .001), (band, .009)):      # bantta kalan: kenardaki yarim blok
-        x = C.vst(np.float32(lin * gain + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R)
-        left = (C.unvst(_light(mem, x, var), K, R) / (lin * gain)).mean(axis=1)
-        assert np.abs(left - 1).max() < most
-    moved = [_light(mem, C.vst(np.float32(lin + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R), var) - mem for _ in range(8)]
-    assert np.sqrt(np.mean(np.square(moved))) < .015         # gurultu biriminde; hafizanin kendi gurultusu ~0.12
+        m, f = _light(mem, _lit(lin, gain, rng), var)
+        assert np.abs((m / (f * gain)).mean(axis=1) - 1).max() < most
+        assert np.abs(m - 1).max() < .0035                  # titreme kareden cikar, hafizayi (ekrani) oynatmaz
+
+
+def test_lasting_light_change_is_adopted():
+    rng, (lin, mem, var) = np.random.default_rng(7), _bright()
+    for _ in range(30):
+        x = _lit(lin, 1.05, rng)
+        fast._lib.nvg_match_light(mem, x, var, K, R, LIGHT)
+    assert abs(np.median(C.unvst(mem, K, R) / lin) - 1.05) < .006
+
+
+def test_large_faint_person_is_never_removed_from_the_frame():
+    """48x80 piksel, zeminden %8 parlak biri: isik sanilirsa hafizaya eklenir, kareden cikarilmaz"""
+    rng, (lin, mem, var) = np.random.default_rng(8), _bright(1, 100)
+    s = lin.copy()
+    s[80:160, 96:144] *= 1.08
+    m, f = _light(mem, _lit(s, 1.0, rng), var)
+    assert np.abs(f[80:160, 96:144] - 1).max() < .012
 
 
 def test_close_bright_person_is_not_taken_for_light():
-    rng, var = np.random.default_rng(3), np.full((240, 240), .02, np.float32)
-    lin = np.ascontiguousarray(_look(_scene(), 0, 0)) + 20
-    mem, s = np.ascontiguousarray(C.vst(lin, K, R)), lin.copy()
+    rng, (lin, mem, var) = np.random.default_rng(3), _bright()
+    s = lin.copy()
     s[30:, 60:160] = lin[30:, 60:160] * 3 + 10               # karenin %36'si
-    x = C.vst(np.float32(s + rng.normal(0, 1, lin.shape) * np.sqrt(K * s + R * R)), K, R)
-    left = C.unvst(_light(mem, x, var), K, R) / lin
-    assert np.abs(np.median(left[:, 180:], axis=1) - 1).max() < .008
+    m, f = _light(mem, _lit(s, 1.0, rng), var)
+    assert np.abs(np.median((m / f)[:, 180:], axis=1) - 1).max() < .008
 
 
 def test_despeckle_keeps_distant_lights_and_targets():

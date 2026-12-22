@@ -624,10 +624,11 @@ API void nvg_fresh(unsigned char *f, int dy, int dx)
         for (int x = 0; x < N; x++) f[y * N + x] = y - dy < 0 || y - dy >= N || x - dx < 0 || x - dx >= N;
 }
 
-/* nvg.core.light_ratio: once kare, sonra bant, sonra blok. m: isaret, d: ortanca fark, sd: gurultusu; g: oran */
+/* nvg.core.light_ratio: once kare, sonra bant, sonra blok. m: isaret, d: ortanca fark, sd: gurultusu; g: hafizanin,
+   f: karenin carpani */
 enum { LB = 15 };
 static float odd(float z) { float q = 1 + z * z / 9; return 1 / (q * q); }
-static void light_ratio(const float *m, const float *d, const float *sd, const float *par, float *g)
+static void light_ratio(const float *m, const float *d, const float *sd, const float *par, float *g, float *f)
 {
     float a[LB * LB], b[LB * LB], s[LB * LB], h[LB] = {0}, all = 0, wide = 0, sum = 0;
     for (int i = 0; i < LB * LB; i++) a[i] = MAX(m[i], 0.0f) / sd[i], b[i] = d[i] / sd[i];
@@ -658,35 +659,44 @@ static void light_ratio(const float *m, const float *d, const float *sd, const f
             float w[9];
             for (int j = 0; j < 9; j++) w[j] = s[iclip(y + j / 3 - 1, 0, LB - 1) * LB + iclip(x + j % 3 - 1, 0, LB - 1)];
             sort(w, 9);
-            g[y * LB + x] = CLIP(1 + all + h[y] * keep + w[4], 1 - par[0], 1 + par[0]);
+            float wide = CLIP(all + h[y] * keep, -par[3], par[3]), own = CLIP(w[4], -par[0], par[0]);
+            g[y * LB + x] = 1 + par[4] * wide + own;
+            f[y * LB + x] = g[y * LB + x] / (1 + wide + own);
         }
 }
 
-/* nvg.core.match_light, mem yerinde. par: en cok oran, blok anlamliligi, en az isaret */
-API void nvg_match_light(out_t mem, in_t cur, in_t var, float k, float r, in_t par)
+/* nvg.core.match_light, mem ve cur yerinde. par: blokta en cok oran, anlamlilik, en az isaret; kare + bantta en cok oran,
+   hafizanin yeni isiga yaklasma payi */
+API void nvg_match_light(out_t mem, out_t cur, in_t var, float k, float r, in_t par)
 {
-    static float lin[NN], G[NN];
-    float g[LB * LB], m[LB * LB], e[LB * LB], s[LB * LB], h = .5f * k, c = r * r, q = 1 / k, a = 2 / k;
-    for (int i = 0; i < NN; i++) { float t = h * MAX(mem[i], 0.0f); lin[i] = (t * t - c) * q; }
+    static float lin[NN], new[NN], G[NN];
+    float g[LB * LB], f[LB * LB], m[LB * LB], e[LB * LB], s[LB * LB], h = .5f * k, c = r * r, q = 1 / k, a = 2 / k;
+    for (int i = 0; i < NN; i++) {
+        float t = h * MAX(mem[i], 0.0f), u = h * MAX(cur[i], 0.0f);
+        lin[i] = (t * t - c) * q, new[i] = (u * u - c) * q;
+    }
     for (int y = 0; y < LB; y++)
         for (int x = 0; x < LB; x++) {
             float d[64], u = 0, v = 0;
             for (int j = 0, n = 0; j < 16; j += 2)
                 for (int i = 0; i < 16; i += 2, n++) {
                     int p = (y * 16 + j) * N + x * 16 + i;
-                    float t = h * MAX(cur[p], 0.0f);
-                    d[n] = (t * t - c) * q - lin[p], u += lin[p], v += var[p];
+                    d[n] = new[p] - lin[p], u += lin[p], v += var[p];
                 }
             sort(d, 64);
             u /= 64, v /= 64;
             m[y * LB + x] = u, e[y * LB + x] = .5f * (d[31] + d[32]);
             s[y * LB + x] = 1.25f / 8 * sqrtf((k * MAX(u, 0.0f) + c) * (1 + v));
         }
-    light_ratio(m, e, s, par, g);
-    enlarge(g, LB, 16, G);
-    for (int i = 0; i < NN; i++) {
-        float l = lin[i] > 0 ? lin[i] * G[i] : lin[i];
-        mem[i] = a * sqrtf(MAX(k * l + c, 0.0f));
+    light_ratio(m, e, s, par, g, f);
+    for (int n = 0; n < 2; n++) {
+        const float *v = n ? new : lin;
+        float *o = n ? cur : mem;
+        enlarge(n ? f : g, LB, 16, G);
+        for (int i = 0; i < NN; i++) {
+            float l = v[i] > 0 ? v[i] * G[i] : v[i];
+            o[i] = a * sqrtf(MAX(k * l + c, 0.0f));
+        }
     }
 }
 

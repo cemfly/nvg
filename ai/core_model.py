@@ -108,14 +108,15 @@ def shift(x, n, fill):
 
 
 def match_light(mem, cur, var, k, r):
-    """nvg.core.match_light'in toplu esi; kare 16'nin kati. Oran sabit sayilir (egim yalniz hafizadan gecer)"""
+    """nvg.core.match_light'in toplu esi; kare 16'nin kati. Kanallar: cur (gurultulu kare, istenirse temiz hedefi) ayni
+    carpani alir. Oran sabit sayilir (egim yalniz hafizadan gecer)"""
     b, _, s, _ = mem.shape
     n = s // 16
     un = lambda v: ((.5 * k * v.clamp(min=0)) ** 2 - r * r) / k                          # noqa: E731
     lin = un(mem)
     with torch.no_grad():
         q = lambda v: v[:, 0, ::2, ::2].reshape(b, n, 8, n, 8).transpose(2, 3).reshape(b, n, n, 64)     # noqa: E731
-        m, d = q(lin).mean(3), q(un(cur) - lin).sort(3).values[..., 31:33].mean(3)
+        m, d = q(lin).mean(3), q(un(cur[:, :1]) - lin).sort(3).values[..., 31:33].mean(3)
         sd = 1.25 / 8 * torch.sqrt((k[:, 0] * m.clamp(min=0) + r[:, 0] ** 2) * (1 + q(var).mean(3)))
         A, D, g, h = m.clamp(min=0) / sd, d / sd, m.new_zeros(b, 1, 1), m.new_zeros(b, n, 1)
         for _ in range(4):
@@ -131,10 +132,13 @@ def match_light(mem, cur, var, k, r):
         h = h * (1 - (n - 2) / (h * h * info).sum(1, keepdim=True).clamp(min=1e-6)).clamp(min=0)
         z = D - A * h
         z = torch.where((z.abs() > C.LIGHT_Z) & (m > C.LIGHT_MIN), z * sd / m.clamp(min=C.LIGHT_MIN), 0.0)
-        z = F.unfold(F.pad(z[:, None], (1, 1, 1, 1), mode="replicate"), 3).median(1).values.view(b, n, n)
-        g = (1 + g + h + z).clamp(1 - C.LIGHT_MAX, 1 + C.LIGHT_MAX)
-        g = F.interpolate(g[:, None], scale_factor=16.0, mode="bilinear", align_corners=False)
-    return vst(torch.where(lin > 0, lin * g, lin), k, r)
+        z = F.unfold(F.pad(z[:, None], (1, 1, 1, 1), mode="replicate"), 3).median(1).values.view(b, n, n).clamp(-C.LIGHT_MAX, C.LIGHT_MAX)
+        w = (g + h).clamp(-C.LIGHT_WIDE, C.LIGHT_WIDE)
+        g = 1 + C.LIGHT_RATE * w + z
+        g = F.interpolate(torch.stack([g, g / (1 + w + z)], 1), scale_factor=16.0, mode="bilinear", align_corners=False)
+        new = un(cur)
+        new = vst(torch.where(new > 0, new * g[:, 1:], new), k, r)
+    return vst(torch.where(lin > 0, lin * g[:, :1], lin), k, r), new
 
 
 def slope(m):
