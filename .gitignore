@@ -3,4 +3,10 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.so
+*.dll
+*.lib
+*.pdb
+*.exp
 *.tmp
+/dist/
+/rapor/
