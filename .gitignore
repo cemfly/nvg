@@ -10,3 +10,6 @@ __pycache__/
 *.tmp
 /dist/
 /rapor/
+/olcum/*/ham.npz
+/olcum/*/kiyas.html
+/olcum/*/kareler.csv
