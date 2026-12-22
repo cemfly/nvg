@@ -25,7 +25,8 @@ Z_MIN = 6.0                        # eslesmenin gurultuden ayrilma derecesi (std
 FIT_MIN = 0.45                     # dogru hizada ~1, yanlista ~0
 SURE = 0.7                         # onceki hizin gosterdigi yer puanin bu kadarini aliyorsa baskasi aranmaz (Pi'de zaman)
 CAP, FLOOR = 100.0, 8.0            # 40x40 bolgenin oyu: en cok CAP/2 lehte, FLOOR aleyhte
-FADE = (1.0, 0.7, 0.5, 0.35, 0.25) # bulanik karede uyum zayiflar: butun bolgelerde ortak carpan, veriden secilir
+FADE = (1.0, 0.7, 0.5, 0.35, 0.25, 1.5, 2.2, 3.3, 5.0)  # uyumun butun bolgelerde ortak carpani, veriden secilir: bulanik
+                                   # karede zayiflar, isik aniden acilinca guclenir
 VOTE, SHARE, SAY = 3.0, 0.25, 5    # bolge oyunu bu farkla verir; arka plana en az bu pay ve bu kadar bolge yeter
 MODEL, ODD = 0.15, 16.0            # ince olcum: bolgeler arasi olagan sapma (px); bundan (^2 kat) cok sapan sayilmaz
 SMEAR = 3.0                        # hafiza ile karenin bulanikligi bundan (px) cok farkliysa esitlenir
@@ -151,7 +152,7 @@ def quality(own, s, e, seen):
     r = own / (e + 1e-6)                                                     # sablon gurultuluyse sozu o kadar az
     w = r * np.minimum(1, CAP / np.maximum(r * own, CAP))
     f = np.array(FADE)[:, None]
-    q = np.maximum(w * (f * s - np.maximum(f * f * own, seen) / 2), -FLOOR)
+    q = np.maximum(w * (f * s - np.maximum(f * f * own, seen) / 2) / np.maximum(f * f, 1), -FLOOR)
     i = int(np.argmax(q.sum(axis=1)))
     say = own * own > 25 * (e + 1e-6)
     yes = say & (s > .6 * FADE[i] * own) & (s * s > 9 * e)

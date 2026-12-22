@@ -119,6 +119,7 @@ class Engine:
             tr = self.core.tracker
             self.motion.update(None if tr.lost else tr.vel, dt)
             self.still = self.still + dt if self.motion.speed < STILL_MAX and not tr.lost else 0.0
+        self.tone.snap = self.core.jumped
         idx = self.tone.index(clean, *par, self.core.sigma, self.dither)
         self.lit = self.tone.light > (DIM if self.lit else LIT)
         ms = (self.clock() - t) * 1000.0

@@ -335,3 +335,65 @@ def test_faint_walker_and_ghost_without_the_net():
     stay = lambda i: (20 <= i < 50, [(y, x, 20, 8) for y in (40, 90, 140) for x in (45, 85, 125, 165)])                    # noqa: E731
     left = _target(None, 1.0, 68, stay)
     assert left[34:40].mean() > .63 and left[64:].mean() < .33
+
+
+def _pool(gain):
+    """lambanin isigi: ortasinda gain kat, uzakta 1"""
+    y, x = np.mgrid[:240, :240]
+    return np.float32(gain ** np.exp(-((y - 100) ** 2 + (x - 150) ** 2) / (2 * 70.0 ** 2)))
+
+
+def _jump(mem, x, var):
+    """C ile numpy ayni karari ve ayni hafizayi vermeli; doner: (hafiza, varyans) ya da None"""
+    a, v, want = mem.copy(), var.copy(), C.light_jump(mem, x, var, K, R)
+    assert bool(fast._lib.nvg_light_jump(a, x, v, K, R, np.float32(C.JUMP))) is (want is not None)
+    if want is None:
+        assert np.array_equal(a, mem) and np.array_equal(v, var)
+        return None
+    _near(a, want[0], 2e-3), _near(v, want[1], 1e-3)
+    return a, v
+
+
+@pytest.mark.parametrize("light", [1 / 8, .4, .6, 1.6, 4.0, _pool(8.0), 1 / _pool(8.0)])
+def test_sudden_light_rescales_the_memory(light):
+    rng, (lin, mem, var) = np.random.default_rng(14), _bright(1, 12)
+    m, v = _jump(mem, _lit(np.minimum(lin * light, 3800), 1.0, rng), var)
+    e = (m - C.vst(np.minimum(lin * light, 3800), K, R))[8:-8, 8:-8]
+    assert np.median(np.abs(e)) < .35 and v.max() <= 1                  # tek karenin gurultusunde bu 0.67
+    assert v.mean() > .03 if np.mean(light) > 1 else v.mean() < .04     # parlayan hafizaya daha az guven
+
+
+def test_nothing_else_looks_like_sudden_light():
+    """gurultu, titreme, donen kafa, yakindan gecen parlak biri, kamerayi kapatan el: hafizaya dokunulmaz"""
+    rng, (lin, mem, var) = np.random.default_rng(15), _bright(1, 12)
+    close, hand = lin.copy(), _look(_scene(seed=21), 0, 0) * 3 + 30
+    close[20:, 60:170] = hand[20:, 60:170]
+    for s in (lin, lin * 1.15, lin * .85, _look(_scene(), 25, 30) + 12, close, hand):
+        assert _jump(mem, _lit(s, 1.0, rng), var) is None
+    dark = np.full_like(lin, .4)                                         # zifiri karanlik: karar verecek blok yok
+    assert _jump(C.vst(dark, K, R), _lit(dark * 1.6, 1.0, rng), var) is None
+
+
+@pytest.mark.parametrize("gain", [8.0, 3.0, 1 / 3, 1 / 8])
+def test_tracker_holds_through_a_light_change(gain):
+    """isik 3-8 kat degistigi karede kafa da donuyor: konum kacmamali (karenin enerjisini sayan puan parlayan kareyi
+    'uymuyor' sanip 20-60 piksel uydurabiliyordu)"""
+    big = _scene() * (.3 if gain > 1 else 3) + .5
+    for seed in range(3):
+        rng, c, at = np.random.default_rng(seed), fast.FastCore(TABLE), 0.0
+        for i in range(32):
+            c.step(_noisy(_look(big, 0, 1.7 * i) * (gain if i >= 26 else 1), rng))
+            at += c.tracker.vel[1]
+            assert i < 4 or abs(at + 1.7 * i) < .5, (seed, i, at)
+
+
+def test_picture_stays_clean_when_the_lamp_goes_out():
+    """eskiden hafiza silinir, goruntu 0.5-0.8 sn tek karelik gurultuye donerdi"""
+    rng, s, c = np.random.default_rng(17), _look(_scene(), 0, 0) * 3 + 20, fast.FastCore(TABLE)
+    for i in range(34):
+        x = s if i < 30 else s / 8
+        out = c.step(_noisy(x, rng))
+        if i >= 30:
+            by, bx = c.base[:2]                                         # cikti hafiza izgarasinda
+            x = (_look(_scene(), by, bx) * 3 + 20) / 8
+            assert c.jumped is (i == 30) and (C.vst(out, K, R) - C.vst(x, K, R))[10:-10, 10:-10].std() < .3, i

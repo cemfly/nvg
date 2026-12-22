@@ -322,7 +322,8 @@ static void fit(const float *m, const float *c, int n, int dy, int dx, float noi
    ic dongu bitisik okur, vektorlesir */
 enum { BL = 36, H2 = N / 2, BW = H2 / 6 };
 typedef struct { float q, full, part[BL]; int yes, say; } Vote;
-static const float FADE[5] = {1, .7f, .5f, .35f, .25f};
+enum { NF = 9 };
+static const float FADE[NF] = {1, .7f, .5f, .35f, .25f, 1.5f, 2.2f, 3.3f, 5};
 static struct { float m[H2 * H2], c[4][H2 * H2], noise[BL]; } thin;
 static void set_thin(const float *m, const float *c, const float *var)
 {
@@ -356,13 +357,13 @@ static void vote(int dy, int dx, Vote *v)
         v->full += .5f * w[i] * own[i];
         c[i] -= k[i];                                   /* karenin gurultusuz enerjisi */
     }
-    for (int f = 0; f < 5; f++) {
-        float q = 0;
-        for (int i = 0; i < BL; i++) q += MAX(w[i] * (FADE[f] * s[i] - .5f * MAX(FADE[f] * FADE[f] * own[i], c[i])), -8.0f);
+    for (int f = 0; f < NF; f++) {
+        float q = 0, F = FADE[f], u = 1 / MAX(F * F, 1);
+        for (int i = 0; i < BL; i++) q += MAX(w[i] * (F * s[i] - .5f * MAX(F * F * own[i], c[i])) * u, -8.0f);
         if (q > v->q) v->q = q, top = f;
     }
     for (int i = 0; i < BL; i++) {
-        v->part[i] = MAX(w[i] * (FADE[top] * s[i] - .5f * MAX(FADE[top] * FADE[top] * own[i], c[i])), -8.0f);
+        v->part[i] = MAX(w[i] * (FADE[top] * s[i] - .5f * MAX(FADE[top] * FADE[top] * own[i], c[i])) / MAX(FADE[top] * FADE[top], 1), -8.0f);
         int say = own[i] * own[i] > 25 * (e[i] + 1e-6f);
         v->say += say, v->yes += say && s[i] > .6f * FADE[top] * own[i] && s[i] * s[i] > 9 * e[i];
     }
@@ -786,6 +787,77 @@ API void nvg_match_light(out_t mem, out_t cur, in_t var, float k, float r, in_t 
             o[i] = a * sqrtf(MAX(k * l + c, 0.0f));
         }
     }
+}
+
+/* nvg.core.light_jump: ani isikta mem ve var yerinde yeni isiga carpilir. par: nvg.core.JUMP. Doner: degisti mi */
+API int nvg_light_jump(out_t mem, in_t cur, out_t var, float k, float r, in_t par)
+{
+    enum { S = 16, B2 = LB * LB };
+    static float lin[NN], new[NN], G[NN];
+    float h = .5f * k, c = r * r, q = 1 / k, a = 2 / k, g[B2], lg[B2], on[B2], lm[B2], sm[B2], med[B2];
+    unsigned char see[B2], hot[B2];
+    int n = 0, m = 0;
+    EACH
+    for (int i = 0; i < NN; i++) {
+        float t = h * MAX(mem[i], 0.0f), u = h * MAX(cur[i], 0.0f);
+        lin[i] = (t * t - c) * q, new[i] = (u * u - c) * q;
+    }
+    shrink(lin, lm, S), shrink(new, sm, S);
+    for (int b = 0; b < B2; b++) {                      /* ucuz eleme: degisimi gorebilecek bloklarin yarisi degisti mi */
+        float l = MAX(lm[b], 0.0f), t = MAX(l, sm[b]), d = fabsf(sm[b] - lm[b]);
+        see[b] = par[1] * t > par[0] * sqrtf((k * t + c) / 256);
+        hot[b] = d > par[1] * MAX(l, .5f) && d > par[0] * sqrtf(c / 256);
+        n += see[b], m += see[b] & hot[b];
+    }
+    if (n < 6 || m < par[2] * n) return 0;
+    m = 0;
+    for (int b = 0; b < B2; b++) {
+        float pp = 0, ps = 0, nv = 0, pm = 0, vm = 0, e = 0, ex = 0, ey = 0, t = 0, tx = 0, ty = 0;
+        int at = b / LB * S * N + b % LB * S;
+        on[b] = lg[b] = 0;
+        if (!hot[b]) continue;
+        for (int y = 0; y < S; y++)
+            for (int i = at + y * N, z = i + S; i < z; i++) {
+                float p = MAX(lin[i], 0.0f), o = k * p + c;
+                pp += p * p, ps += p * new[i], nv += o, vm += var[i] * o, pm += p;
+            }
+        if (fabsf(sm[b] - lm[b]) <= par[0] * sqrtf(nv + vm) / 256) continue;
+        g[b] = CLIP(ps / MAX(pp, 1e-3f), 1 / 32.0f, 32.0f);
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                float s = new[at + y * N + x], d = s - g[b] * lin[at + y * N + x], X = x - 7.5f, Y = y - 7.5f;
+                e += d * d, ex += d * X, ey += d * Y, t += s * s, tx += s * X, ty += s * Y;
+            }
+        e = (e - (ex * ex + ey * ey) / 5440) / 256, t = (t - (tx * tx + ty * ty) / 5440) / 256 - sm[b] * sm[b];
+        nv = k * g[b] * pm / 256 + c + g[b] * g[b] * vm / 256;
+        if (e >= MAX(par[4] * nv, par[5] * t)) continue;
+        on[b] = 1, lg[b] = log2f(g[b]);
+        if (see[b]) med[m++] = fabsf(lg[b]);
+    }
+    if (m < par[2] * n) return 0;
+    sort(med, m);
+    if (.5f * (med[(m - 1) / 2] + med[m / 2]) < par[3]) return 0;
+    for (int it = 0; it < 4; it++) {                    /* uymayan ve karanlik bloklar komsularindan */
+        float was[B2], old[B2];
+        memcpy(was, on, sizeof was), memcpy(old, lg, sizeof old);
+        for (int y = 0; y < LB; y++)
+            for (int x = 0; x < LB; x++) {
+                float t = 0, w = 0;
+                if (was[y * LB + x]) continue;
+                for (int j = MAX(y - 1, 0); j <= MIN(y + 1, LB - 1); j++)
+                    for (int i = MAX(x - 1, 0); i <= MIN(x + 1, LB - 1); i++) t += was[j * LB + i] * old[j * LB + i], w += was[j * LB + i];
+                if (w >= 2) on[y * LB + x] = 1, lg[y * LB + x] = t / w;
+            }
+    }
+    for (int b = 0; b < B2; b++) g[b] = exp2f(lg[b]);
+    enlarge(g, LB, S, G);
+    EACH
+    for (int i = 0; i < NN; i++) {
+        float p = MAX(lin[i], 0.0f), v = var[i] * G[i] * G[i] * (k * p + c) / (k * G[i] * p + c) + .004f;
+        var[i] = MIN(v, 1.0f);
+        mem[i] = a * sqrtf(MAX(k * lin[i] * G[i] + c, 0.0f));
+    }
+    return 1;
 }
 
 /* agin girdisi: nvg.net.planes + unshuffle -> (32, 120, 120) */

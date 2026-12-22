@@ -22,7 +22,7 @@ SIGMA_NOM, SPATIAL = 0.13, 0.7 # duragan hafizanin gurultusu (VST) ve uzamsal te
 MID = 0.14                     # los sahnede orta parlaklik en az LOW + MID'e kaldirilir
 DETAIL, CORE = 1.5, 3.0        # ayrinti carpani; bu kadar gurultu katinin altindaki ayrinti guclenmez
 FLOOR = 0.12                   # duz alanlarin egrideki payi
-RATE, FAST = 0.17, 0.5         # egrinin kare basina uyumu; buyuk degisimde hizli
+RATE, FAST, SNAP = 0.17, 0.5, 0.85 # egrinin kare basina uyumu; buyuk degisimde hizli, ani isikta (core.light_jump) hemen
 
 
 def small(a):
@@ -70,6 +70,7 @@ class Tone:
         self.mask = small(np.float32(circle_mask())) > 0.99
         self.lo, self.hi, self.node = 0.0, 1.0, None       # egri: [lo, hi] araliginda BINS+1 dugum
         self.light = 0.0                                   # sahnenin orta parlakligi (DN)
+        self.snap = False                                  # bu karede isik aniden degisti
 
     def noise(self, s, k, r, sigma):
         """L biriminde kalan gurultu"""
@@ -100,7 +101,7 @@ class Tone:
         grid = np.linspace(min(lo, self.lo), max(hi, self.hi), BINS + 1)  # iki egri ortak izgarada harmanlanir
         old = np.interp(grid, np.linspace(self.lo, self.hi, BINS + 1), self.node)
         new = np.interp(grid, np.linspace(lo, hi, BINS + 1), node)
-        rate = FAST if np.abs(new - old).max() > 0.3 else RATE
+        rate = SNAP if self.snap else FAST if np.abs(new - old).max() > 0.3 else RATE
         self.node = old + rate * (new - old)
         shrink = RATE * 0.5                                               # izgara yavasca daralir
         a, b = grid[0] + shrink * (lo - grid[0]), grid[-1] + shrink * (hi - grid[-1])

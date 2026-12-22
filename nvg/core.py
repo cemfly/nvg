@@ -23,6 +23,8 @@ BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kada
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
 LIGHT_MAX, LIGHT_Z, LIGHT_MIN = 0.06, 3.0, 1.0    # isik titremesi, tek blok: en cok bu oran; anlamlilik; en az isaret (DN)
 LIGHT_WIDE, LIGHT_RATE = 0.15, 0.10               # butun kare + bant: en cok bu oran; hafiza yeni isiga kare basina bu payla yaklasir
+JUMP = (8.0, 0.12, 0.5, 0.5, 1.7, 0.3)            # ani isik, light_jump: anlamlilik (std); blokta en az degisim; uyan blok payi;
+                                                  # en az ortanca log2 oran (%40; lamba titremesi bunun altinda); aciklanamayan: gurultu kati, blok dokusunun payi
 SPECK, SPECK_KEEP = 5.0, 0.25                     # komsularinin hepsini bundan az (gurultu) asan yalniz piksel benektir
 HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
@@ -98,6 +100,48 @@ def match_light(mem, cur, var, k, r):
         g = g[:, i] + f * (g[:, i + 1] - g[:, i])
         out.append(vst(np.where(v > 0, v * g, v), k, r))
     return out
+
+
+def light_jump(mem, cur, var, k, r):
+    """lamba acildi, sondu, farlar gecti: isik %40'tan cok degisti ama sahne ayni. Hafizayi silmek yerine 16x16 bloklarda
+    yeni isiga carpar. Doner: (hafiza, varyansi) ya da degisim yoksa None. Yanlis alarm hafizayi bozar, o yuzden kosul agir:
+    degisimi gorebilecek bloklarin en az yarisi degismis ve her birinin dokusu tek carpanla aciklaniyor olmali (yakindan
+    gecen insan, donen kafa aciklanmaz). Karanlik ya da uymayan blok komsusunun carpanini alir; hafizanin gurultusu da
+    carpilir, parlamada guveni duser. 22 Ara 2026, 5 gercek sahne: degisimden sonraki karede, hep o isikta olsaydi alacagi
+    puanin kaci: 8 kat sonus 0.13 -> 2.0, lamba sondu 0.21 -> 1.8, lamba yandi 0.32 -> 0.49, 1.5 kat artis 0.24 -> 0.81.
+    Eskiden bu hal 0.5-0.8 sn suruyordu"""
+    z, least, share, half, fit, rest = JUMP
+    B = lambda a: a.reshape(15, 16, 15, 16).transpose(0, 2, 1, 3).reshape(15, 15, 256)                      # noqa: E731
+    lin = unvst(mem, k, r)
+    L, S, V = B(lin), B(unvst(cur, k, r)), B(var)
+    P, lm, sm = np.maximum(L, 0), np.maximum(L.mean(axis=2), 0), np.maximum(S.mean(axis=2), 0)
+    own, d = k * P + r * r, np.abs((S - L).mean(axis=2))
+    top = np.maximum(lm, sm)
+    see = least * top > z * np.sqrt((k * top + r * r) / 256)                                                # sozu olan bloklar
+    hot = (d > z * np.sqrt((own * (1 + V)).mean(axis=2) / 256)) & (d > least * np.maximum(lm, .5))
+    if see.sum() < 6 or (hot & see).sum() < share * see.sum():
+        return None
+    g = np.clip((P * S).sum(axis=2) / np.maximum((P * P).sum(axis=2), 1e-3), 1 / 32, 32)
+    x = np.tile(np.arange(16) - 7.5, 16)
+    y, own = np.sort(x), k * g * P.mean(axis=2) + r * r + g * g * (V * own).mean(axis=2)
+    even = lambda a: ((a * a).sum(axis=2) - ((a @ x) ** 2 + (a @ y) ** 2) / (x @ x)) / 256                   # noqa: E731
+    left = even(S - g[..., None] * L)                                      # isigin blok icindeki egimi hata sayilmaz
+    ok = hot & (left < np.maximum(fit * own, rest * (even(S) - S.mean(axis=2) ** 2)))
+    if (ok & see).sum() < share * see.sum() or np.median(np.abs(np.log2(g[ok & see]))) < half:
+        return None
+    lg, on = np.where(ok, np.log2(g), 0.0), ok.astype(np.float64)
+    for _ in range(4):
+        near = lambda a: sum(np.pad(a, 1)[1 + i:16 + i, 1 + j:16 + j] for i in (-1, 0, 1) for j in (-1, 0, 1))      # noqa: E731
+        s, c = near(lg * on), near(on)
+        new = (on == 0) & (c >= 2)
+        lg, on = np.where(new, s / np.maximum(c, 1), lg), np.where(new, 1.0, on)
+    x = np.clip((np.arange(240, dtype=np.float32) + .5) / 16 - .5, 0, 14)
+    i = np.minimum(x.astype(np.intp), 13)
+    f, a = (x - i).astype(np.float32), np.float32(np.exp2(lg))
+    a = a[i] + f[:, None] * (a[i + 1] - a[i])
+    G, P = a[:, i] + f * (a[:, i + 1] - a[:, i]), np.maximum(lin, 0)
+    v = var * G * G * (k * P + r * r) / (k * G * P + r * r) + .004
+    return vst(lin * G, k, r), np.float32(np.minimum(v, 1))
 
 
 def slope(m):
@@ -190,6 +234,7 @@ class Core:
         self.blur, self.soft = 0.0, (0.0, 0.0)     # hafizadaki hareket bulanikligi: piksel, yonuyle (y, x)
         self.base = track.STILL                    # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
         self.sigma = None                          # son goruntunun beklenen gurultusu (VST birimi)
+        self.jumped = False                        # bu karede isik aniden degisti mi
 
     @property
     def speed(self):
@@ -230,6 +275,14 @@ class Core:
             self.hid = np.stack([shift_fill(h, ny, nx, np.zeros_like(cur)) for h in self.hid])
         return moved, fresh
 
+    def _again(self, cur, share, fresh):
+        """ani isik: konum, hafiza eski isiktayken olculdu; yeni isikla bir kez daha (yoksa ilk karede 0.2-0.6 piksel hata)"""
+        t = self.tracker
+        (vy, vx), jerk, t.vel = t.vel, t.jerk, (0.0, 0.0)
+        moved, more = self._align(cur, share)
+        t.vel, t.jerk = (vy + t.vel[0], vx + t.vel[1]), jerk
+        return moved, fresh | more
+
     def _match_blur(self, share):
         """kafa durunca keskin kareler, donerken birikmis bulanik hafizayla ugrasmasin: hafizanin guveni dusurulur.
         22 Ara 2026: ani donusten sonraki ilk 0.6 sn'de puan 1.5 kat artti. share: pozlamanin kare suresine orani"""
@@ -250,7 +303,7 @@ class Core:
     def step(self, s, k=None, r=None, share=.8):
         k, r = (k, r) if k else noise()
         cur = vst(s, k, r)
-        fresh = None
+        fresh, self.jumped = None, False
         if self.mem is not None:
             if (k, r) != self.par:
                 self._convert(k, r)
@@ -262,6 +315,11 @@ class Core:
             self._set_blur(self.speed * share)
         else:
             self._match_blur(share)
+            lit = light_jump(self.mem, moved, self.var, k, r)
+            self.jumped = lit is not None
+            if self.jumped:
+                self.mem, self.var = lit
+                moved, fresh = self._again(cur, share, fresh)
             self.mem, moved = match_light(self.mem, moved, self.var, k, r)
         g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed, wide=self.net is None)
         dg = ds = dr = 0.0

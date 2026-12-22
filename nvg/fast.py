@@ -18,7 +18,7 @@ SIGS = {"nvg_threads": [_I], "nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, 
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
         "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _F, _I, _f], "nvg_planes": [_f] * 6 + [_F, _f],
         "nvg_unplanes": [_f, _F, _F] + [_f] * 4, "nvg_fuse": [_f] * 8 + [_u, _f, _I, _f, _f, _f],
-        "nvg_despeckle": [_f, _f, _F, _F], "nvg_match_light": [_f, _f, _f, _F, _F, _f],
+        "nvg_despeckle": [_f, _f, _F, _F], "nvg_match_light": [_f, _f, _f, _F, _F, _f], "nvg_light_jump": [_f, _f, _f, _F, _F, _f],
         "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
 _lib = None
 
@@ -30,7 +30,7 @@ def load():
         lib = native.load("core", omp=True)
         for name, args in SIGS.items():
             fn = getattr(lib, name)
-            fn.argtypes, fn.restype = args, _I if name in ("nvg_track", "nvg_threads") else None
+            fn.argtypes, fn.restype = args, _I if name in ("nvg_track", "nvg_threads", "nvg_light_jump") else None
         _lib = lib
     return _lib
 
@@ -66,6 +66,7 @@ class FastCore(C.Core):
         super().__init__(table, net)
         self.tracker = FastTracker()
         self.light = np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN, C.LIGHT_WIDE, C.LIGHT_RATE])
+        self.jump = np.float32(C.JUMP)
         self.par5 = np.float32([C.MIN_WEIGHT, C.PERSIST, C.PERSIST_G, C.ADOPT, C.R_MAX])
         self.g0, self.zero = new(), np.zeros((240, 240), np.float32)
         self.inp = new(1, 32, 120, 120)
@@ -98,7 +99,7 @@ class FastCore(C.Core):
 
     def step(self, s, k=None, r=None, share=.8):
         k, r = (k, r) if k else C.noise()
-        cur, moved, fresh = new(), None, None
+        cur, moved, fresh, self.jumped = new(), None, None, False
         self.lib.nvg_vst(np.ascontiguousarray(s, np.float32), cur, k, r)
         if self.mem is not None:
             if (k, r) != self.par:
@@ -111,6 +112,9 @@ class FastCore(C.Core):
             self._set_blur(self.speed * share)
         else:
             self._match_blur(share)
+            self.jumped = bool(self.lib.nvg_light_jump(self.mem, moved, self.var, k, r, self.jump))
+            if self.jumped:
+                moved, fresh = self._again(cur, share, fresh)
             self.lib.nvg_match_light(self.mem, moved, self.var, k, r, self.light)
         wide = self.net is None
         self.lib.nvg_gate(moved, self.mem, self.var, 2 * r / k, self.speed, C.LEVEL, C.SLOPE, C.BLOCK_WIDE if wide else C.BLOCK, wide, self.g0)
