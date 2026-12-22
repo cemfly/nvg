@@ -641,10 +641,27 @@ static void slope(const float *m, float *o)
     }
 }
 
-API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float level, float tol, out_t g)
+/* 3x3 en buyuk, n x n, kenar tekrarli, yerinde */
+static void widen(float *a, int n)
 {
-    static float sl[NN], z[NN], b[NN], h[120 * 120], hb[120 * 120], t[NN];
-    float thr = 3.9f + 1.9f * MIN(1.0f, speed * .5f);
+    static float t[NN / 4];
+    for (int y = 0; y < n; y++) {
+        const float *s = a + y * n;
+        float *d = t + y * n;
+        for (int x = 1; x < n - 1; x++) d[x] = MAX(s[x], MAX(s[x - 1], s[x + 1]));
+        d[0] = MAX(s[0], s[1]), d[n - 1] = MAX(s[n - 1], s[n - 2]);
+    }
+    for (int y = 0; y < n; y++) {
+        const float *u = t + MAX(y - 1, 0) * n, *c = t + y * n, *d = t + MIN(y + 1, n - 1) * n;
+        for (int x = 0; x < n; x++) a[y * n + x] = MAX(c[x], MAX(u[x], d[x]));
+    }
+}
+
+/* t0: 6x6 kanitin esigi; wide: kaniti 2 piksel yay (nvg.core.gate) */
+API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float level, float tol, float t0, int wide, out_t g)
+{
+    static float sl[NN], z[NN], b[NN], h[NN / 4], hb[NN / 4], t[NN];
+    float thr = t0 + 1.9f * MIN(1.0f, speed * .5f);
     slope(mem, sl);
     EACH
     for (int i = 0; i < NN; i++) {
@@ -654,11 +671,13 @@ API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float 
     box(z, b, N, N, 3);
     half(z, h, N, .25f);
     box(h, hb, 120, 120, 3);
+    for (int i = 0; i < NN / 4; i++) hb[i] = fabsf(hb[i]);
+    if (wide) widen(hb, 120);
     ROWS
     for (int y = 0; y < N; y++) {
         const float *q = hb + (y / 2) * 120;
         for (int x = 0; x < N; x++) {
-            float near = 3 * fabsf(b[y * N + x]), one = fabsf(z[y * N + x]), blk = 6 * fabsf(q[x / 2]) - thr;
+            float near = 3 * fabsf(b[y * N + x]), one = fabsf(z[y * N + x]), blk = 6 * q[x / 2] - thr;
             float e = MAX(MAX(near - 4.4f, one - 5.7f), MIN(blk, near)) * .85f;
             t[y * N + x] = CLIP(e, 0.0f, 1.0f);
         }

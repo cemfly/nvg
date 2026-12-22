@@ -16,7 +16,7 @@ SIGS = {"nvg_threads": [_I], "nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, 
         "nvg_row_fix": [_f, _f], "nvg_resample": [_f, _f, _f], "nvg_resample_wide": [_f, _f, _f],
         "nvg_place": [_f, _f, _f], "nvg_track": [_f] * 6,
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
-        "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _f], "nvg_planes": [_f] * 6 + [_F, _f],
+        "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _F, _I, _f], "nvg_planes": [_f] * 6 + [_F, _f],
         "nvg_unplanes": [_f, _F, _F] + [_f] * 4, "nvg_fuse": [_f] * 8 + [_u, _f, _I, _f, _f, _f],
         "nvg_despeckle": [_f, _f, _F, _F], "nvg_match_light": [_f, _f, _f, _F, _F, _f],
         "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
@@ -112,7 +112,8 @@ class FastCore(C.Core):
         else:
             self._match_blur(share)
             self.lib.nvg_match_light(self.mem, moved, self.var, k, r, self.light)
-        self.lib.nvg_gate(moved, self.mem, self.var, 2 * r / k, self.speed, C.LEVEL, C.SLOPE, self.g0)
+        wide = self.net is None
+        self.lib.nvg_gate(moved, self.mem, self.var, 2 * r / k, self.speed, C.LEVEL, C.SLOPE, C.BLOCK_WIDE if wide else C.BLOCK, wide, self.g0)
         dg = ds = dr = self.zero
         if self.net is not None:
             self.lib.nvg_planes(moved, self.mem, self.var, self.g0, self.hold, self.hid, C.PERSIST, self.inp)

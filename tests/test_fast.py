@@ -123,10 +123,11 @@ def test_close_person_does_not_capture_the_tracker(width, speed, gain):
 def test_gate_planes_fuse():
     c, cur = _state()
     rng = np.random.default_rng(4)
-    g0, g1 = C.gate(cur, c.mem, c.var, 2 * R / K, 1.3), fast.new()
-    mem, var, hold = (np.ascontiguousarray(a) for a in (c.mem, c.var, c.hold))
-    fast._lib.nvg_gate(cur, mem, var, 2 * R / K, 1.3, C.LEVEL, C.SLOPE, g1)
-    _near(g1, g0, 2e-3, share=1e-4)
+    mem, var, hold, g1 = *(np.ascontiguousarray(a) for a in (c.mem, c.var, c.hold)), fast.new()
+    for wide, t0 in ((True, C.BLOCK_WIDE), (False, C.BLOCK)):
+        g0 = C.gate(cur, c.mem, c.var, 2 * R / K, 1.3, wide)
+        fast._lib.nvg_gate(cur, mem, var, 2 * R / K, 1.3, C.LEVEL, C.SLOPE, t0, wide, g1)
+        _near(g1, g0, 2e-3, share=1e-4)
     hid, inp = np.float32(rng.uniform(-1, 1, (2, 240, 240))), fast.new(1, 32, 120, 120)
     fast._lib.nvg_planes(cur, mem, var, g1, hold, hid, C.PERSIST, inp)
     _near(inp, unshuffle(planes(cur, mem, var, g1, hold, hid)), 2e-3)
@@ -309,3 +310,28 @@ def test_single_lamp_in_the_dark_is_followed():
             at += c.tracker.vel                                         # kamera saga: icerik sola
             err.append(np.hypot(*(at + p)))
         assert np.max(err) < 4 and np.median(err) < 2, (seed, np.round(err, 1))
+
+
+def _target(net, amp, frames, draw, seed=3):
+    """ayni gurultuyle hedefli/hedefsiz iki kosu: her karede ekranda kalan pay"""
+    sd = np.sqrt(K * 3 + R * R)
+    rng, a, b, out = np.random.default_rng(seed), fast.FastCore(TABLE, net), fast.FastCore(TABLE, net), []
+    a.tracker.find = b.tracker.find = lambda *_: track.STILL
+    for i in range(frames):
+        n, p = np.float32(3 + rng.normal(0, sd, (240, 240))), np.zeros((240, 240), np.float32)
+        box = draw(i)
+        for y, x, h, w in box[1]:
+            p[y:y + h, x:x + w] = amp * sd * box[0]
+        d = a.step(n + p) - b.step(n)
+        out.append(np.mean([d[y:y + h, x:x + w].mean() for y, x, h, w in box[1]]) / (amp * sd))
+    return np.array(out)
+
+
+def test_faint_walker_and_ghost_without_the_net():
+    """ag Pi'de yetismezse cekirdek tek basina kalir. 5 tohum, eski -> yeni kapi: sonuk yuruyen (4x9 piksel, gurultunun
+    1.5 kati) 0.38 -> 0.51, gelip duran (1 kati) 0.54 -> 0.71, arkasindaki hayalet 0.40 -> 0.25"""
+    walk = lambda i: (1, [(y, int(30 + k + max(0, i - 10)), 9, 4) for y in (40, 90, 140, 190) for k in (0, 45, 90, 135)])   # noqa: E731
+    assert _target(None, 1.5, 46, walk)[24:].mean() > .45
+    stay = lambda i: (20 <= i < 50, [(y, x, 20, 8) for y in (40, 90, 140) for x in (45, 85, 125, 165)])                    # noqa: E731
+    left = _target(None, 1.0, 68, stay)
+    assert left[34:40].mean() > .63 and left[64:].mean() < .33

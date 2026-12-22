@@ -18,6 +18,7 @@ REF_US, REF_GAIN = 66351.0, 21.787                # isik birimi: bu pozlama ve k
 MIN_WEIGHT, R_MAX = 0.018, 1.5
 SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hatasi (piksel), oransal isik oynamasi
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
+BLOCK, BLOCK_WIDE = 3.9, 4.5                      # kapinin 6x6 kanit esigi (std): agla, agsiz (kanit komsulara yayilirken)
 BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kadar piksel bulaniksa guveni dusurulur
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
 LIGHT_MAX, LIGHT_Z, LIGHT_MIN = 0.06, 3.0, 1.0    # isik titremesi, tek blok: en cok bu oran; anlamlilik; en az isaret (DN)
@@ -107,13 +108,24 @@ def slope(m):
     return np.maximum.reduce([g, q[:-2, 1:-1], q[2:, 1:-1], q[1:-1, :-2], q[1:-1, 2:]])
 
 
-def gate(cur, mem, var, black, speed):
-    """0..1: bu piksel gercekten degisti mi? (tek piksel, 3x3 ve 6x6 kanit)"""
+def widen(a):
+    """3x3 en buyuk"""
+    p = np.pad(a, 1, mode="edge")
+    p = np.maximum.reduce([p[:, 1:-1], p[:, :-2], p[:, 2:]])
+    return np.maximum.reduce([p[1:-1], p[:-2], p[2:]])
+
+
+def gate(cur, mem, var, black, speed, wide=False):
+    """0..1: bu piksel gercekten degisti mi? (tek piksel, 3x3 ve 6x6 kanit). wide: 6x6 kanit 2 piksel cevresine de
+    gecerli, esigi daha yuksek; hedefin kenari ortasiyla birlikte acilir. 22 Ara 2026: agsiz cekirdekte sonuk yuruyenin
+    (1.5 gurultu) ekranda kalani 0.33 -> 0.47, 1 gurultuluk hayalet 0.43 -> 0.25; duran goruntu ayni. Ag kendi karariyla
+    zaten yapiyor (eski kapiyla egitildi): onda kapali"""
     delta = cur - mem
     z = delta / np.sqrt(1 + var + (LEVEL * (mem - black)) ** 2 + (SLOPE * slope(mem)) ** 2)
     near, single = np.abs(box_blur(z, 3)) * 3, np.abs(z)
-    thr = 3.9 + 1.9 * min(1.0, speed / 2.0)
-    block = (np.abs(box_blur(_half(z), 3)) * 6 - thr).repeat(2, 0).repeat(2, 1)
+    thr = (BLOCK_WIDE if wide else BLOCK) + 1.9 * min(1.0, speed / 2.0)
+    block = np.abs(box_blur(_half(z), 3))
+    block = ((widen(block) if wide else block) * 6 - thr).repeat(2, 0).repeat(2, 1)
     g = np.clip(np.maximum(np.maximum(near - 4.4, single - 5.7), np.minimum(block, near)) * .85, 0, 1)
     return np.float32(g * np.minimum(box_blur(g, 3) * 2.25 + np.maximum(single - 4, 0), 1))
 
@@ -251,7 +263,7 @@ class Core:
         else:
             self._match_blur(share)
             self.mem, moved = match_light(self.mem, moved, self.var, k, r)
-        g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed)
+        g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed, wide=self.net is None)
         dg = ds = dr = 0.0
         if self.net is not None:
             dg, ds, dr, self.hid = self.net(moved, self.mem, self.var, g0, self.hold, self.hid)
