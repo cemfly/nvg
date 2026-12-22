@@ -116,16 +116,16 @@ def _band(x):
     return np.clip(x - big_blur(x, 31), -12, 12)
 
 
-def fit(tmpl, cur, dy, dx, noise=0.0, st=2):
+def fit(tmpl, cur, dy, dx, noise=0.0):
     """tmpl(q), cur(q + d) ile ne kadar uyusuyor: (uyum, z). uyum: dogru hizada ~1, yanlista ~0; sablonun
     kendi gurultusu (noise: ortalama varyansi) enerjiden dusulur. z: eslesmenin gurultuye orani"""
     h, w = tmpl.shape
-    ys, yc = (slice(0, h - dy, st), slice(dy, h, st)) if dy >= 0 else (slice(-dy, h, st), slice(0, h + dy, st))
-    xs, xc = (slice(0, w - dx, st), slice(dx, w, st)) if dx >= 0 else (slice(-dx, w, st), slice(0, w + dx, st))
+    ys, yc = (slice(0, h - dy), slice(dy, h)) if dy >= 0 else (slice(-dy, h), slice(0, h + dy))
+    xs, xc = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
     m = tmpl[ys, xs]
     e = float(np.vdot(m, m)) + 1e-6
     s = float(np.vdot(m, cur[yc, xc]))
-    return s / max(e - noise * m.size, 0.05 * e), st * s / e ** 0.5
+    return s / max(e - noise * m.size, 0.05 * e), s / e ** 0.5
 
 
 def blocks(tmpl, cur, dy, dx, noise):
@@ -184,13 +184,13 @@ def search(m, c, count=3):
     m2, c2 = np.float32(_half(m)), np.float32(_half(c))
     m4, c4 = np.float32(_half(m2)), np.float32(_half(c2))
     r = MAX_SHIFT // 4
-    z = np.array([[fit(m4, c4, y, x, st=1)[1] for x in range(-r, r + 1)] for y in range(-r, r + 1)], np.float32)
+    z = np.array([[fit(m4, c4, y, x)[1] for x in range(-r, r + 1)] for y in range(-r, r + 1)], np.float32)
     out = []
     for _ in range(count):
         y, x = np.unravel_index(int(np.argmax(z)), z.shape)
         z[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = -np.inf
         y, x = 2 * (y - r), 2 * (x - r)
-        _, y, x = max((fit(m2, c2, y + i, x + j, st=1)[1], y + i, x + j) for i in range(-2, 3) for j in range(-2, 3))
+        _, y, x = max((fit(m2, c2, y + i, x + j)[1], y + i, x + j) for i in range(-2, 3) for j in range(-2, 3))
         out.append((2 * y, 2 * x))
     return out
 
@@ -282,7 +282,7 @@ class Tracker:
         jerk = JERK[1] * 4 if far else self.jerk
         pose, info = refine(m, c, var, (float(best[0]), float(best[1]), *lin), pred, jerk, add, sharp)
         n = tuple(int(np.clip(round(v), -MAX_SHIFT, MAX_SHIFT)) for v in pose[:2])
-        self.score, self.z = fit(m, c, *n, noise=noise, st=1)
+        self.score, self.z = fit(m, c, *n, noise=noise)
         sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and max(abs(v) for v in pose[2:]) < .15
         yes, say = quality(*blocks(m, c, *n, local))[2:4]
         if sane and (self.score >= FIT_MIN and self.z >= Z_MIN or say > SAY and yes >= max(SAY, SHARE * say)):

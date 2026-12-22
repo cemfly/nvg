@@ -256,22 +256,18 @@ API void nvg_place(in_t a, out_t o, in_t u)
 API void nvg_resample_wide(in_t a, out_t o, in_t pose) { resample(a, o, WIDE, pose); }
 
 /* nvg.track.fit: 0 uyum, 1 z */
-static void fit(const float *m, const float *c, int n, int dy, int dx, float noise, int st, float *out)
+static void fit(const float *m, const float *c, int n, int dy, int dx, float noise, float *out)
 {
     double e = 1e-6, s = 0;
     int cnt = 0, y0 = MAX(-dy, 0), y1 = n - MAX(dy, 0), x0 = MAX(-dx, 0), x1 = n - MAX(dx, 0);
-    for (int y = y0; y < y1; y += st) {
+    for (int y = y0; y < y1; y++) {
         const float *p = m + y * n, *q = c + (y + dy) * n + dx;
         float es = 0, ss = 0;
-        if (st == 1)
-            for (int x = x0; x < x1; x++) es += p[x] * p[x], ss += p[x] * q[x];
-        else
-            for (int x = x0; x < x1; x += st) es += p[x] * p[x], ss += p[x] * q[x];
-        e += es, s += ss;
-        cnt += (x1 - x0 + st - 1) / st;
+        for (int x = x0; x < x1; x++) es += p[x] * p[x], ss += p[x] * q[x];
+        e += es, s += ss, cnt += x1 - x0;
     }
     out[0] = (float)(s / MAX(e - noise * cnt, 0.05 * e));
-    out[1] = (float)(st * s / sqrt(e));
+    out[1] = (float)(s / sqrt(e));
 }
 
 /* 40x40 bolgelerin oyu: nvg.track.blocks + quality. Sablonun cift pikselleri ve karenin 4 fazi bir kez ayrilir:
@@ -490,7 +486,7 @@ static void choose(const float *m, const float *c, int gy, int gx, int *at)
         for (int x = -4; x < 5; x += 2) better(gy + y, gx + x, &ring, cand[1]);
     half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
     for (int y = 0; y < D; y++)
-        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
+        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, f), z[y][x] = f[1];
     for (int i = 2; i < 5; i++) {
         int py = 0, px = 0;
         for (int y = 0; y < D; y++)
@@ -501,7 +497,7 @@ static void choose(const float *m, const float *c, int gy, int gx, int *at)
         for (int a = -2; a < 3; a++)
             for (int b = -2; b < 3; b++) {
                 int y = 2 * (py - R) + a, x = 2 * (px - R) + b;
-                fit(m2, c2, 120, y, x, 0, 1, f);
+                fit(m2, c2, 120, y, x, 0, f);
                 if (f[1] > top) top = f[1], cand[i][0] = 2 * y, cand[i][1] = 2 * x;
             }
     }
@@ -539,7 +535,7 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     float jerk = far > 3 * st[5] + 1 ? 16.0f : st[5];
     refine(m, c, var, pose, pred, jerk, add, gap < 0, info);
     by = iclip((int)rintf(pose[0]), -MAXS, MAXS), bx = iclip((int)rintf(pose[1]), -MAXS, MAXS);
-    fit(m, c, N, by, bx, (float)(mean / NN), 1, f);
+    fit(m, c, N, by, bx, (float)(mean / NN), f);
     Vote v;
     vote(by, bx, &v);
     st[3] = f[0], st[4] = f[1];
