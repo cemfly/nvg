@@ -3,3 +3,4 @@
 *.md text eol=lf
 *.ps1 text eol=crlf
 *.c text eol=lf
+*.swb text eol=crlf
