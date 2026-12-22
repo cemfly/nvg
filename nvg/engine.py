@@ -92,9 +92,10 @@ class Engine:
         if self.cfg.row_fix:
             s = self.row_fix(np.float32(s))
         s, par = np.float32(s * scale), C.noise(gain, scale)
+        share = min(1.0, us / 1e6 / max(dt, 1e-3))                # pozlamanin kare suresindeki payi: bulaniklik icin
         self._guard()
         try:
-            clean = self.core.step(s, *par)
+            clean = self.core.step(s, *par, share)
         except Exception as e:
             if self.core.net is None:
                 raise
@@ -102,7 +103,7 @@ class Engine:
             self.net = None
             self._use(False)
             self.core.reset()
-            clean = self.core.step(s, *par)
+            clean = self.core.step(s, *par, share)
         if self.cfg.motion:
             tr = self.core.tracker
             self.motion.update(None if tr.lost else tr.vel, dt)

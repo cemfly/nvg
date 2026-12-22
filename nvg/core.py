@@ -18,6 +18,7 @@ REF_US, REF_GAIN = 66351.0, 21.787                # isik birimi: bu pozlama ve k
 MIN_WEIGHT, R_MAX = 0.018, 1.5
 SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hatasi (piksel), oransal isik oynamasi
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
+BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kadar piksel bulaniksa guveni dusurulur
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
 HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
@@ -114,6 +115,7 @@ class Core:
     def reset(self):
         self.mem = self.var = self.hold = self.hid = None
         self.par = noise()
+        self.blur = 0.0                            # hafizadaki hareket bulanikligi (piksel)
         self.base = track.STILL                    # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
         self.sigma = None                          # son goruntunun beklenen gurultusu (VST birimi)
 
@@ -150,13 +152,23 @@ class Core:
             self.hid = np.stack([shift_fill(h, ny, nx, np.zeros_like(cur)) for h in self.hid])
         return moved, fresh
 
+    def _match_blur(self, share):
+        """kafa durunca keskin kareler, donerken birikmis bulanik hafizayla ugrasmasin: hafizanin guveni dusurulur.
+        22 Ara 2026: ani donusten sonraki ilk 0.6 sn'de puan 1.5 kat artti. share: pozlamanin kare suresine orani"""
+        now = self.speed * share
+        self.blur += max(float(np.mean(self.var / (1 + self.var))), .05) * (now - self.blur)
+        gap = self.blur - now
+        if gap > BLUR_MIN:
+            self.var = np.maximum(self.var, np.float32(min(1.0, (gap / BLUR_K) ** 2)))
+            self.blur = now + .3 * gap
+
     def _regrid(self):
         """hafiza izgarasi kameraya gore fazla dondu/olceklendi: bir kez yeniden ornekle"""
         if max(abs(v) for v in self.base[2:]) > TURN_MAX:
             self.mem = track.place(self.mem, *(-v for v in self.base))
             self.base = track.STILL
 
-    def step(self, s, k=None, r=None):
+    def step(self, s, k=None, r=None, share=.8):
         k, r = (k, r) if k else noise()
         cur = vst(s, k, r)
         fresh = None
@@ -167,7 +179,9 @@ class Core:
         self.par = (k, r)
         if self.mem is None or moved is None:
             self._start(cur)
-            moved = cur
+            moved, self.blur = cur, self.speed * share
+        else:
+            self._match_blur(share)
         g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed)
         dg = ds = dr = 0.0
         if self.net is not None:

@@ -94,7 +94,7 @@ class FastCore(C.Core):
             self.lib.nvg_place(self.mem, out, np.float32([-v for v in self.base]))
             self.mem, self.base = out, track.STILL
 
-    def step(self, s, k=None, r=None):
+    def step(self, s, k=None, r=None, share=.8):
         k, r = (k, r) if k else C.noise()
         cur, moved, fresh = new(), None, None
         self.lib.nvg_vst(np.ascontiguousarray(s, np.float32), cur, k, r)
@@ -106,6 +106,9 @@ class FastCore(C.Core):
         if moved is None:
             self._start(cur.copy())
             moved, fresh = cur, np.ones(cur.shape, np.uint8)          # tek olcum
+            self.blur = self.speed * share
+        else:
+            self._match_blur(share)
         self.lib.nvg_gate(moved, self.mem, self.var, 2 * r / k, self.speed, C.LEVEL, C.SLOPE, self.g0)
         dg = ds = dr = self.zero
         if self.net is not None:

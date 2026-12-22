@@ -117,6 +117,24 @@ def test_bright_window_leaves_no_residue():
     assert np.max(worst) < 4                                 # gurultu biriminde; tek kare gurultusu 1
 
 
+def test_recovers_quickly_after_a_sudden_turn():
+    """donus sirasindaki bulanik kareler hafizada kalip durunca goruntuyu yumusatmasin"""
+    rng, big = np.random.default_rng(11), _scene(620)
+    pos = [0.0] * 20 + [14.0 * i for i in range(1, 9)] + [112.0] * 8
+    err = {}
+    for rule in (True, False):
+        r, c = np.random.default_rng(11), C.Core(TABLE)
+        if not rule:
+            c._match_blur = lambda share: None
+        for i, x in enumerate(pos):
+            v = x - pos[i - 1] if i else 0.0
+            s = sum(_look(big, 0, x - 60 + v * u) for u in (-.5, -.25, 0, .25, .5)) / 5
+            out = c.step(_noisy(np.maximum(s, 0), r), share=1.0)
+        ref = _look(big, c.base[0], 52 + c.base[1])
+        err[rule] = float((out - ref)[20:-20, 20:-20].std())
+    assert err[True] < .85 * err[False]
+
+
 def test_single_changed_pixel_is_adopted():
     """tek piksellik kalici guclu degisim (uzaktaki isik) komsusu yok diye sonsuza dek gurultulu kalmasin"""
     rng, c = np.random.default_rng(10), C.Core(TABLE)

@@ -34,9 +34,9 @@ SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
 QUICK = ("gece", "002", "006", "017")
 DEG = 240 / 43.0
 READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
-CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
+CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "ani": ("glance", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_3.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+KEEP = HOME / "runs/sinav_temel_4.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -71,6 +71,10 @@ def path(t, kind):
     th, zm = s(.008, .23, 1), 0.0
     if kind == "walk":
         y, x, th, zm = y + s(4, 1.9, 0), x + s(3, .95, .5), th + s(.015, .95, 1.5), .012 * t
+    elif kind == "glance":                                           # 1.5-1.9 sn: 32 derece ani donus, sonra dur
+        u = min(max((t - 1.5) / .4, 0.0), 1.0)
+        u = u * u * (3 - 2 * u)
+        y, x, th = y + 27 * u, x + 178 * u, th + .03 * u
     elif kind:
         w = kind * DEG / 110.0
         u = w * max(0.0, t - 1.2)
@@ -99,7 +103,7 @@ def view(big, pose):
 def frames(mean, unit, case, sec=3.8):
     """(kare, keskin referans, pozlama telafisi, zaman)"""
     kind, dim = CASES[case]
-    fast = kind == "walk" or kind >= 11
+    fast = isinstance(kind, str) or kind >= 11
     fps, exp, c = (20, .033, 2.0) if fast else (15, .066, 1.0)
     big = np.float32(np.pad(mean, 360, mode="reflect") * dim)
     k, q = C.noise(scale=c)
@@ -182,19 +186,19 @@ def make(name, still=False):
         core, fix = C.Core(table, net and Net(net)), pl.row_fix
     if still:
         core.tracker.find = lambda mem, cur, var, base: track.STILL
-    return lambda s, c: core.step(fix(np.float32(s)), *C.noise(scale=c))
+    return lambda s, c: core.step(fix(np.float32(s)), *C.noise(scale=c), .99 if c == 1 else .66)
 
 
 # ---- gorevler
 def run_clean(a):
     name, case, models = a
-    fr = list(frames(*scene(name), case))
+    fr = list(frames(*scene(name), case, 2.5 if case == "ani" else 3.8))     # ani: durduktan sonraki ilk 0.6 sn puanlanir
     out = {}
     for m in models:
         step, got = make(m), []
         for s, ref, c, t in fr:
             o = step(s, c)
-            if t > 2:
+            if t > (1.9 if case == "ani" else 2):
                 d = dark_mask(ref)
                 got.append((score(o, ref, d) if d.sum() > 2000 else np.nan, score(o, ref, MASK)))
         out[m] = np.nanmedian(np.array(got), axis=0).tolist()
