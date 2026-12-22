@@ -36,7 +36,7 @@ DEG = 240 / 43.0
 READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_2.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+KEEP = HOME / "runs/sinav_temel_3.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -54,7 +54,14 @@ def scene(name):
     n = r[:120] - m
     n -= pl.big_blur(np.float32(n.mean(axis=0)), 31)                 # kayit sirasinda isigin yavas degismesi gurultu degil
     k, q = C.noise()
-    return m, np.float32(np.clip(n / np.sqrt(k * np.maximum(m, 0) + q * q), -8, 8))
+    u = np.float32(np.clip(n / np.sqrt(k * np.maximum(m, 0) + q * q), -8, 8))
+    # isigi cekim sirasinda degisen yerde (pencere, lamba) fark gurultu degildir; sahne kayarken ekrana yapisik
+    # leke gibi kalirdi (014'te piksellerin %6.5'i). Oralara olagan gurultu konur
+    sd = u.std(axis=0)
+    lag = (u[1:] * u[:-1]).mean(axis=0) / np.maximum(sd ** 2, .01)
+    bad = pl.box_blur(np.float32((np.abs(u.mean(axis=0)) > .45) | (sd > 1.4) | (sd < .7) | (lag > .45)), 3) > .2
+    u[:, bad] = np.random.default_rng(0).standard_normal((len(u), int(bad.sum())), dtype=np.float32)
+    return m, u
 
 
 def path(t, kind):

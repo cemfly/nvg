@@ -71,7 +71,7 @@ def gate(cur, mem, var, black, speed):
 def fuse(cur, mem, var, hold, g0, dg=0.0, ds=0.0):
     """(gosterilecek birlesim, gurultu varyansi, yeni hafiza, varyansi, israr sayaci)"""
     g = np.clip(g0 + dg, 0, 1)
-    hold = np.clip(hold + np.where(box_blur(g, 3) > PERSIST_G, 1, -1), 0, PERSIST + 1)
+    hold = np.clip(hold + np.where((box_blur(g, 3) > PERSIST_G) | (g > .5), 1, -1), 0, PERSIST + 1)
     adopt = np.clip(np.clip(hold - (PERSIST - 1), 0, 1) + ds, 0, 1)
     base = np.maximum(var / (1 + var), MIN_WEIGHT)
     w = np.maximum(base, g)

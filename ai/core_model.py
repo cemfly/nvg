@@ -85,7 +85,7 @@ def place(a, u):
         p = [torch.gather(t, d, (i.long() - 2 + k).clamp(0, n - 1)[:, None].expand(b, ch, h, w)) for k in range(6)]
         v = sum(g[:, None] * q for g, q in zip(_sharp6(pos - i), p))
         lo, hi = torch.minimum(p[2], p[3]), torch.maximum(p[2], p[3])
-        s = 2 + .12 * (hi - lo)
+        s = (2 + .12 * (hi - lo)).clamp(max=6)
         return torch.minimum(torch.maximum(v, lo - s), hi + s)
     t = line(a, (Y + (h - 1) / 2 + dy + th * X + zm * Y).expand(b, h, w), 2, h)
     return line(t, (X + (w - 1) / 2 + dx - th * Y + zm * X).expand(b, h, w), 3, w)
@@ -121,7 +121,7 @@ def gate(cur, mem, var, black, speed):
 
 def fuse(cur, mem, var, hold, g0, dg, ds):
     g = (g0 + dg).clamp(0, 1)
-    hold = (hold + torch.where(box(g, 3) > C.PERSIST_G, 1.0, -1.0)).clamp(0, C.PERSIST + 1)
+    hold = (hold + torch.where((box(g, 3) > C.PERSIST_G) | (g > .5), 1.0, -1.0)).clamp(0, C.PERSIST + 1)
     adopt = ((hold - (C.PERSIST - 1)).clamp(0, 1) + ds).clamp(0, 1)
     base = (var / (1 + var)).clamp(min=C.MIN_WEIGHT)
     w = torch.maximum(base, g)

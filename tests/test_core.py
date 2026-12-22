@@ -99,6 +99,35 @@ def test_left_place_does_not_keep_a_ghost():
     assert abs(d[92:118, 102:110].mean()) < .08 * 2.5 * R
 
 
+def test_bright_window_leaves_no_residue():
+    """cok parlak pencere gecip gidince arkasinda leke kalmamali"""
+    rng = np.random.default_rng(9)
+    big = np.full((560, 560), 4.0, np.float32)
+    big[::9, :] = 7
+    win = np.kron(rng.uniform(300, 3800, (12, 10)), np.ones((5, 5)))
+    big[150:210, 120:170] = win
+    c, worst = C.Core(TABLE), []
+    for i in range(60):
+        x = -40 + 3.3 * min(i, 45)                          # pencere sola dogru cikar
+        s = np.maximum(_look(big, 0, x), 0)
+        out = c.step(_noisy(s, rng))
+        if i > 50:
+            d = np.abs(C.vst(out, K, R) - C.vst(_look(big, c.base[0], x + c.base[1]), K, R))[10:-10, 10:-10]
+            worst.append(np.percentile(d, 99.9))
+    assert np.max(worst) < 4                                 # gurultu biriminde; tek kare gurultusu 1
+
+
+def test_single_changed_pixel_is_adopted():
+    """tek piksellik kalici guclu degisim (uzaktaki isik) komsusu yok diye sonsuza dek gurultulu kalmasin"""
+    rng, c = np.random.default_rng(10), C.Core(TABLE)
+    c.tracker.find = lambda *_: track.STILL
+    for i in range(60):
+        s = np.full((240, 240), 5.0, np.float32)
+        s[120, 120] += 30 * (i >= 25)
+        c.step(_noisy(s, rng))
+    assert C.unvst(c.mem, K, R)[120, 120] > 28 and c.var[120, 120] < .2
+
+
 def test_exposure_change_keeps_memory_and_brightness():
     """66 ms'den 33 ms'ye ve 22x'ten 11x'e gecis: hafiza silinmez, goruntu sicramaz"""
     rng, s = np.random.default_rng(6), _look(_scene(), 0, 0)

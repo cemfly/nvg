@@ -43,9 +43,10 @@ def sharp6(f):
 
 
 def _soft(v, a, b):
-    """keskin kenarda tasma siniri: iki komsunun arasi + 2 gurultu + farkin %12'si (isigin cevresinde siyah cizgi olmasin)"""
+    """keskin kenarda tasma siniri: iki komsunun arasi + 2 gurultu + farkin %12'si, en cok 6 (parlak pencerenin
+    dibinde siyah cizgi olmasin)"""
     lo, hi = np.minimum(a, b), np.maximum(a, b)
-    t = 2 + .12 * (hi - lo)
+    t = np.minimum(2 + .12 * (hi - lo), 6)
     return np.clip(v, lo - t, hi + t)
 
 

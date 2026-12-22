@@ -210,7 +210,7 @@ API void nvg_resample(in_t a, out_t o, in_t pose) { resample(a, o, N, pose); }
 #define P6(c, t) ((((((c[6] * (t) + c[5]) * (t) + c[4]) * (t) + c[3]) * (t) + c[2]) * (t) + c[1]) * (t) + c[0])
 #define SHARP6(f, a0, a1, a2, a3, a4, a5, out)                                                         \
     {                                                                                                  \
-        float g_ = 1 - (f), u_ = a2, v_ = a3, lo_ = MIN(u_, v_), hi_ = MAX(u_, v_), t_ = 2 + .12f * (hi_ - lo_); \
+        float g_ = 1 - (f), u_ = a2, v_ = a3, lo_ = MIN(u_, v_), hi_ = MAX(u_, v_), t_ = MIN(2 + .12f * (hi_ - lo_), 6.0f); \
         float s_ = P6(S0, f) * (a0) + P6(S1, f) * (a1) + P6(S2, f) * u_ + P6(S2, g_) * v_ + P6(S1, g_) * (a4) + P6(S0, g_) * (a5); \
         out = CLIP(s_, lo_ - t_, hi_ + t_);                                                            \
     }
@@ -548,7 +548,7 @@ API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, 
     for (int i = 0; i < NN; i++) g[i] = CLIP(g0[i] + dg[i], 0.0f, 1.0f);
     box(g, b, N, N, 3);
     for (int i = 0; i < NN; i++) {
-        float h = CLIP(hold[i] + (b[i] > pg ? 1.0f : -1.0f), 0.0f, per + 1);
+        float h = CLIP(hold[i] + ((b[i] > pg) | (g[i] > .5f) ? 1.0f : -1.0f), 0.0f, per + 1);
         float a = CLIP(CLIP(h - (per - 1), 0.0f, 1.0f) + ds[i], 0.0f, 1.0f);
         float v = var[i], base = MAX(v / (1 + v), wmin), w = MAX(base, g[i]);
         float s = MAX(a > 0 ? base : base * (1 - g[i]), a * MAX(g[i], ad)), d = cur[i] - mem[i];
