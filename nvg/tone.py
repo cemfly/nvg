@@ -15,11 +15,11 @@ from nvg.pipeline import LUT_N, LUT_SCALE, _lerp_up, box_blur, build_dither, cir
 KNEE = 2.0                     # DN: altinda dogrusal, ustunde logaritmik
 BINS = 32
 RADIUS, EPS = 11, 0.06         # taban: ceyrek cozunurlukte pencere; bundan kucuk L oynamasi ayrinti sayilir
-LOW, HIGH = 0.10, 0.88         # egrinin kullandigi ekran araligi
+LOW, HIGH = 0.15, 0.90         # egrinin kullandigi ekran araligi (LOW: karanlik yerlerin tabani, ayar: core_floor)
 GAIN = 0.80                    # en yuksek egim (ekran / L)
 NOISE_SHOWN = 0.022            # ekranda izin verilen gurultu (std; 1/63 = bir yesil basamak)
 SIGMA_NOM, SPATIAL = 0.13, 0.7 # duragan hafizanin gurultusu (VST) ve uzamsal temizlikten sonra kalan pay
-MID = 0.24                     # los sahnede orta parlaklik en az buraya kaldirilir
+MID = 0.14                     # los sahnede orta parlaklik en az LOW + MID'e kaldirilir
 DETAIL, CORE = 1.5, 3.0        # ayrinti carpani; bu kadar gurultu katinin altindaki ayrinti guclenmez
 FLOOR = 0.12                   # duz alanlarin egrideki payi
 RATE, FAST = 0.17, 0.5         # egrinin kare basina uyumu; buyuk degisimde hizli
@@ -65,8 +65,8 @@ def dither():
 
 
 class Tone:
-    def __init__(self, detail=DETAIL):
-        self.detail = detail
+    def __init__(self, detail=DETAIL, low=LOW):
+        self.detail, self.low = detail, low
         self.mask = small(np.float32(circle_mask())) > 0.99
         self.lo, self.hi, self.node = 0.0, 1.0, None       # egri: [lo, hi] araliginda BINS+1 dugum
         self.light = 0.0                                   # sahnenin orta parlakligi (DN)
@@ -89,11 +89,11 @@ class Tone:
         w = np.where(c > 1.5 * n[i], np.minimum(c, 1.0), 0.0)            # gurultunun ustunde ayrinti var mi
         p = np.bincount(i, w, BINS)
         p = (1 - FLOOR) * p / max(p.sum(), 1e-6) + FLOOR * np.bincount(i, None, BINS) / len(x)
-        node = np.concatenate([[0.0], np.cumsum(curve(p, cap, step, HIGH - LOW)) * step])
+        node = np.concatenate([[0.0], np.cumsum(curve(p, cap, step, HIGH - self.low)) * step])
         center = float(np.median(x))
         self.light = KNEE * float(np.expm1(center))
         med = np.interp(center, lo + step * np.arange(BINS + 1), node)
-        node = node + LOW + min(max(0.0, MID - LOW - med), HIGH - LOW - node[-1])
+        node = node + self.low + min(max(0.0, MID - med), HIGH - self.low - node[-1])
         if self.node is None:
             self.lo, self.hi, self.node = lo, hi, node
             return

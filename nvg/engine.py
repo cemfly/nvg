@@ -25,11 +25,11 @@ class Engine:
         table = C.load_table(cfg.path(cfg.core_table))
         try:
             from nvg import fast
-            self.core, self.tone, self.row_fix = fast.FastCore(table), fast.FastTone(), fast.row_fix
+            self.core, self.tone, self.row_fix = fast.FastCore(table), fast.FastTone(cfg.core_detail, cfg.core_floor), fast.row_fix
             self.kind = "C"
         except Exception as e:
             log(f"C cekirdegi yok, numpy ile yavas calisacak: {e}")
-            self.core, self.tone, self.row_fix, self.kind = C.Core(table), tone.Tone(), row_fix, "numpy"
+            self.core, self.tone, self.row_fix, self.kind = C.Core(table), tone.Tone(cfg.core_detail, cfg.core_floor), row_fix, "numpy"
         from nvg.raw import load_dark
         self.dark = load_dark(cfg.path(cfg.dark_map), cfg.hflip, cfg.vflip, log)
         self.dither = tone.dither() if cfg.dither else np.zeros((240, 240), np.float32)
