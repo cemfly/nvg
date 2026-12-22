@@ -6,10 +6,6 @@ Boylece Processor'in esikleri anlamini korur, ama deger 8 bite yuvarlanmaz ve si
 dusen gurultu kirpilmaz. 14 Ara 2026 olcumu: ince ayrintida sinyal/gurultu gucu ISP'nin 3.5-6 kati.
 """
 import ctypes
-import os
-import shutil
-import subprocess
-from pathlib import Path
 
 import numpy as np
 
@@ -45,18 +41,9 @@ def bin6_numpy(raw):
 def load_native(log=print):
     """bin6.c'yi gerekirse derleyip yukler; olmazsa numpy yolu kalir (yavas, ayni sonuc)"""
     global _native
-    src = Path(__file__).with_name("bin6.c")
-    lib = src.with_suffix(".so")
     try:
-        if not lib.exists() or lib.stat().st_mtime < src.stat().st_mtime:
-            cc = shutil.which("gcc") or shutil.which("cc")
-            if cc is None:
-                raise RuntimeError("C derleyici yok")
-            tmp = lib.with_suffix(f".{os.getpid()}.tmp")       # yarim kalan derleme kullanilmasin
-            subprocess.run([cc, "-O3", "-march=native", "-shared", "-fPIC", "-o", str(tmp), str(src)],
-                           check=True, capture_output=True, timeout=60)
-            os.replace(tmp, lib)
-        fn = ctypes.CDLL(str(lib)).bin6
+        from nvg import native
+        fn = native.load("bin6").bin6
         fn.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_int]
         fn.restype = None
         _native = fn
