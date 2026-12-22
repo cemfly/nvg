@@ -367,7 +367,9 @@ def report(res, models, sc):
         for m in models:
             row = []
             for c in CASES:
-                r = [max(res["clean"][s][c][m][k], .02) / max(res["clean"][s][c][BASE][k], .02) for s in sc]
+                # 1'in altindaki puan "gorulecek ayrinti yok" demek: sifira yakin iki sayinin orani ortalamayi bozmasin
+                # (22 Ara 2026: 010 dururken 0.35/0.02 = 17 kat, ortalamayi 1.4 kat sisiriyordu)
+                r = [max(res["clean"][s][c][m][k], 1.0) / max(res["clean"][s][c][BASE][k], 1.0) for s in sc]
                 r = [x for x in r if np.isfinite(x)]
                 row.append(f"{np.exp(np.mean(np.log(r))):.2f} /{sum(x > 1.02 for x in r)}")
             print(f"{short[m]:24}" + "".join(f"{x:>11}" for x in row))
