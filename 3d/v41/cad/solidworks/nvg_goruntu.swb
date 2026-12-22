@@ -1,0 +1,247 @@
+' ******************************************************************************
+' nvg_goruntu.swb - montajlari acar, komut.txt'deki goruntuleri kaydeder
+' ******************************************************************************
+#If VBA7 Then
+Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
+#End If
+Dim swApp As Object
+Dim K As String
+Dim ad(200) As String, grup(200) As String
+Dim ren(200, 3) As Double
+Dim n As Long
+
+Sub kayit(s As String)
+    Dim f As Integer
+    f = FreeFile
+    Open K & "log.txt" For Append As #f
+    Print #f, Format(Now, "hh:nn:ss") & "  " & s
+    Close #f
+End Sub
+
+Sub oku()
+    Dim f As Integer, s As String, p
+    f = FreeFile
+    n = 0
+    Open K & "parcalar.txt" For Input As #f
+    Do While Not EOF(f)
+        Line Input #f, s
+        If Len(s) > 3 Then
+            p = Split(s, "|")
+            ad(n) = p(0)
+            ren(n, 0) = Val(p(1)): ren(n, 1) = Val(p(2)): ren(n, 2) = Val(p(3)): ren(n, 3) = Val(p(4))
+            grup(n) = p(5)
+            n = n + 1
+        End If
+    Loop
+    Close #f
+End Sub
+
+Function malzeme(r As Double, g As Double, b As Double, saydam As Double) As Variant
+    Dim v(0 To 8) As Double
+    v(0) = r: v(1) = g: v(2) = b: v(3) = 1: v(4) = 1: v(5) = 0.35: v(6) = 0.3: v(7) = saydam: v(8) = 0
+    malzeme = v
+End Function
+
+Sub iceri_al()
+    Dim i As Long, e As Long, w As Long, m As Object, ok As Boolean, t As Double
+    Dim eskiB As Long, eskiT As Long
+    If swImportStlVrmlUnits <> 0 Then
+        eskiB = swApp.GetUserPreferenceIntegerValue(swImportStlVrmlUnits)
+        swApp.SetUserPreferenceIntegerValue swImportStlVrmlUnits, 0
+    End If
+    If swImportStlVrmlModelType <> 0 Then
+        eskiT = swApp.GetUserPreferenceIntegerValue(swImportStlVrmlModelType)
+        swApp.SetUserPreferenceIntegerValue swImportStlVrmlModelType, 0
+    End If
+    kayit "ayar: birim id " & swImportStlVrmlUnits & " eski " & eskiB & ", tur id " & swImportStlVrmlModelType & " eski " & eskiT
+    swApp.DocumentVisible False, 1
+    On Error GoTo hata
+    For i = 0 To n - 1
+        If Dir(K & "parca\" & ad(i) & ".SLDPRT") = "" Then
+            t = Timer
+            Set m = Nothing
+            e = 0
+            Set m = swApp.LoadFile4(K & "stl\" & ad(i) & ".stl", "r", Nothing, e)
+            If m Is Nothing Then
+                kayit "ACILMADI " & ad(i) & " hata " & e
+            Else
+                m.MaterialPropertyValues = malzeme(ren(i, 0), ren(i, 1), ren(i, 2), ren(i, 3))
+                ok = m.Extension.SaveAs(K & "parca\" & ad(i) & ".SLDPRT", 0, 1, Nothing, e, w)
+                kayit "parca " & ad(i) & " kaydedildi=" & ok & " e=" & e & " w=" & w & " " & Format(Timer - t, "0.0") & " sn"
+            End If
+        Else
+            Set m = swApp.OpenDoc6(K & "parca\" & ad(i) & ".SLDPRT", 1, 1, "", e, w)
+            kayit "acildi " & ad(i) & " " & (Not m Is Nothing)
+        End If
+sonraki:
+    Next i
+    On Error Resume Next
+    swApp.DocumentVisible True, 1
+    If swImportStlVrmlUnits <> 0 Then swApp.SetUserPreferenceIntegerValue swImportStlVrmlUnits, eskiB
+    If swImportStlVrmlModelType <> 0 Then swApp.SetUserPreferenceIntegerValue swImportStlVrmlModelType, eskiT
+    Exit Sub
+hata:
+    kayit "HATA iceri_al " & ad(i) & ": " & Err.Number & " " & Err.Description
+    Resume sonraki
+End Sub
+
+Function montaj(dosya As String, kayma As String) As Object
+    ' kayma: "" = hepsi yerinde; yoksa o dosyadaki satirlar: ad|dx|dy|dz (mm), yalniz onlar eklenir
+    Dim a As Object, t As String, i As Long, c As Long, s As String, p, f As Integer, e As Long, w As Long, vc, ok As Boolean
+    Dim nm() As String, tr() As Double, cs() As String
+    On Error GoTo hata
+    t = swApp.GetUserPreferenceStringValue(9)
+    kayit "montaj sablonu: " & t
+    Set a = Nothing
+    If t <> "" Then Set a = swApp.NewDocument(t, 0, 0, 0)
+    If a Is Nothing Then Set a = swApp.NewAssembly
+    ReDim nm(0 To 200): ReDim tr(0 To 16 * 201): ReDim cs(0 To 200)
+    c = 0
+    If kayma = "" Then
+        For i = 0 To n - 1
+            nm(c) = K & "parca\" & ad(i) & ".SLDPRT"
+            tr(16 * c) = 1: tr(16 * c + 4) = 1: tr(16 * c + 8) = 1: tr(16 * c + 12) = 1
+            c = c + 1
+        Next i
+    Else
+        f = FreeFile
+        Open K & kayma For Input As #f
+        Do While Not EOF(f)
+            Line Input #f, s
+            If Len(s) > 3 Then
+                p = Split(s, "|")
+                nm(c) = K & "parca\" & p(0) & ".SLDPRT"
+                tr(16 * c) = 1: tr(16 * c + 4) = 1: tr(16 * c + 8) = 1: tr(16 * c + 12) = 1
+                tr(16 * c + 9) = Val(p(1)) / 1000: tr(16 * c + 10) = Val(p(2)) / 1000: tr(16 * c + 11) = Val(p(3)) / 1000
+                c = c + 1
+            End If
+        Loop
+        Close #f
+    End If
+    ReDim Preserve nm(0 To c - 1): ReDim Preserve tr(0 To 16 * c - 1): ReDim Preserve cs(0 To c - 1)
+    Dim vN, vT, vS
+    vN = nm: vT = tr: vS = cs
+    vc = a.AddComponents3(vN, vT, vS)
+    If IsEmpty(vc) Then kayit dosya & ": bilesen eklenemedi" Else kayit dosya & ": " & (UBound(vc) + 1) & " / " & c & " bilesen"
+    a.ViewZoomtofit2
+    ok = a.Extension.SaveAs(K & dosya, 0, 1, Nothing, e, w)
+    kayit dosya & " kaydedildi=" & ok & " e=" & e & " w=" & w
+    Set montaj = a
+    Exit Function
+hata:
+    kayit "HATA montaj " & dosya & ": " & Err.Number & " " & Err.Description
+    Set montaj = a
+End Function
+
+Sub goster(a As Object, gruplar As String, haric As String)
+    ' gruplar: ",on,arka," icinde olanlar gorunur; haric: ",ad,ad," gorunmez
+    Dim v, i As Long, j As Long, b As String, gor As Boolean
+    On Error Resume Next
+    v = a.GetComponents(True)
+    For i = 0 To UBound(v)
+        b = v(i).Name2
+        j = InStrRev(b, "-")
+        If j > 0 Then b = Left(b, j - 1)
+        gor = True
+        For j = 0 To n - 1
+            If ad(j) = b Then gor = (InStr(gruplar, "," & grup(j) & ",") > 0) And (InStr(haric, "," & b & ",") = 0): Exit For
+        Next j
+        If gor Then v(i).Visible = 1 Else v(i).Visible = 0
+    Next i
+End Sub
+
+Sub saydamla(a As Object, adlar As String, deger As Double)
+    Dim v, i As Long, j As Long, b As String
+    On Error Resume Next
+    v = a.GetComponents(True)
+    For i = 0 To UBound(v)
+        b = v(i).Name2
+        j = InStrRev(b, "-")
+        If j > 0 Then b = Left(b, j - 1)
+        If InStr(adlar, "," & b & ",") > 0 Then
+            For j = 0 To n - 1
+                If ad(j) = b Then v(i).MaterialPropertyValues = malzeme(ren(j, 0), ren(j, 1), ren(j, 2), deger)
+            Next j
+        End If
+    Next i
+End Sub
+
+Sub cek(a As Object, p)
+    ' cek|ad|gruplar|haric|saydam adlar|saydam deger|bakis|rx|ry|en|boy|yakin|perspektif
+    Dim ok As Boolean, bakis As Long, mv As Object
+    On Error GoTo hata
+    goster a, "," & p(2) & ",", "," & p(3) & ","
+    If p(4) <> "" Then saydamla a, "," & p(4) & ",", Val(p(5))
+    a.ClearSelection2 True
+    a.ViewDisplayShaded
+    bakis = Val(p(6))
+    a.ShowNamedView2 "", bakis
+    Set mv = a.ActiveView
+    If Val(p(12)) = 1 Then mv.AddPerspective Else mv.RemovePerspective
+    If Val(p(8)) <> 0 Then mv.RotateAboutCenter 0, Val(p(8)) * 3.14159265 / 180
+    If Val(p(7)) <> 0 Then mv.RotateAboutCenter Val(p(7)) * 3.14159265 / 180, 0
+    a.ViewZoomtofit2
+    If Val(p(11)) <> 0 And Val(p(11)) <> 1 Then mv.Scale2 = mv.Scale2 * Val(p(11))
+    a.GraphicsRedraw2
+    ok = a.SaveBMP(K & "goruntu\" & p(1) & ".bmp", Val(p(9)), Val(p(10)))
+    If p(4) <> "" Then saydamla a, "," & p(4) & ",", 0
+    kayit "goruntu " & p(1) & " " & ok
+    Exit Sub
+hata:
+    kayit "HATA goruntu " & p(1) & ": " & Err.Number & " " & Err.Description
+End Sub
+
+Sub sabitle(a As Object)
+    Dim v, i As Long
+    On Error Resume Next
+    v = a.GetComponents(True)
+    a.ClearSelection2 True
+    For i = 0 To UBound(v)
+        v(i).Select4 True, Nothing, False
+    Next i
+    a.FixComponent
+    a.ClearSelection2 True
+    kayit "sabitlendi " & (UBound(v) + 1)
+End Sub
+
+Sub main()
+    Dim a As Object, f As Integer, s As String, p, t0 As Double, e As Long, w As Long, ok As Boolean, bitti As Boolean
+    Dim satir(300) As String, m As Long, i As Long
+    Set swApp = Application.SldWorks
+    K = "C:\Users\Dex\Desktop\NVG_v41_SolidWorks\"
+    oku
+    kayit "=== goruntu dongusu basladi"
+    t0 = Timer
+    Set a = swApp.ActiveDoc
+    Do While Not bitti And Abs(Timer - t0) < 900
+        If Dir(K & "komut.txt") <> "" Then
+            m = 0
+            f = FreeFile
+            Open K & "komut.txt" For Input As #f
+            Do While Not EOF(f)
+                Line Input #f, s
+                If Len(s) > 2 Then satir(m) = s: m = m + 1
+            Loop
+            Close #f
+            Kill K & "komut.txt"
+            For i = 0 To m - 1
+                p = Split(satir(i), "|")
+                Select Case p(0)
+                Case "bitir": bitti = True
+                Case "montaj": Set a = montaj(CStr(p(1)), CStr(p(2)))
+                Case "sec": Set a = swApp.ActivateDoc3(CStr(p(1)), True, 2, e)
+                Case "sabitle": sabitle a
+                Case "kaydet": ok = a.Save3(1, e, w): kayit "kaydet " & ok & " " & e & " " & w
+                Case "sahne": ok = a.Extension.InsertScene(CStr(p(1))): kayit "sahne " & ok
+                Case "cek": cek a, p
+                End Select
+                DoEvents
+            Next i
+            kayit "komut bitti (" & m & " satir)"
+            t0 = Timer
+        End If
+        DoEvents
+        Sleep 200
+    Loop
+    kayit "=== dongu bitti"
+End Sub
