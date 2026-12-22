@@ -74,17 +74,22 @@ def _sharp6(f):
 
 
 def place(a, u):
-    """nvg.track.place'in toplu esi; a (B,1,H,W) VST biriminde, u (B,4)"""
+    """nvg.track.place'in toplu esi; a (B,C,H,W) VST biriminde, u (B,4)"""
     b, ch, h, w = a.shape
     y, x = torch.arange(h, device=a.device, dtype=a.dtype), torch.arange(w, device=a.device, dtype=a.dtype)
     Y, X = (y - (h - 1) / 2)[None, :, None], (x - (w - 1) / 2)[None, None]
     dy, dx, th, zm = (u[:, i, None, None] for i in range(4))
 
+    six = torch.arange(-2, 4, device=a.device).view(1, 6, 1, 1)
+
     def line(t, pos, d, n):
         i = pos.floor()
-        p = [torch.gather(t, d, (i.long() - 2 + k).clamp(0, n - 1)[:, None].expand(b, ch, h, w)) for k in range(6)]
-        v = sum(g[:, None] * q for g, q in zip(_sharp6(pos - i), p))
-        lo, hi = torch.minimum(p[2], p[3]), torch.maximum(p[2], p[3])
+        idx = (i.long()[:, None] + six).clamp(0, n - 1)                       # (B,6,H,W): tek gather
+        idx = (idx.reshape(b, 1, 6 * h, w) if d == 2 else idx.permute(0, 2, 1, 3).reshape(b, 1, h, 6 * w)).expand(b, ch, -1, -1)
+        p = torch.gather(t, d, idx)
+        p = p.view(b, ch, 6, h, w) if d == 2 else p.view(b, ch, h, 6, w).transpose(2, 3)
+        v = (torch.stack(_sharp6(pos - i), 1)[:, None] * p).sum(2)
+        lo, hi = torch.minimum(p[:, :, 2], p[:, :, 3]), torch.maximum(p[:, :, 2], p[:, :, 3])
         s = (2 + .12 * (hi - lo)).clamp(max=6)
         return torch.minimum(torch.maximum(v, lo - s), hi + s)
     t = line(a, (Y + (h - 1) / 2 + dy + th * X + zm * Y).expand(b, h, w), 2, h)
