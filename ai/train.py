@@ -2,7 +2,7 @@
 
 Ornek:
   python -m ai.train --steps 20000 --width 24                         # sentetik veri
-  python -m ai.train --real C:/Users/Dex/.nvg-ai/veri --init C:/Users/Dex/.nvg-ai/runs/<ad>/best.pt --steps 6000
+  python -m ai.train --real ~/.nvg-ai/veri --init ~/.nvg-ai/runs/<ad>/best.pt --steps 6000
 
 Cikti: <out>/best.pt, <out>/log.txt; en iyi model models/nvg_denoise.onnx ve .npz olarak disa aktarilir.
 """

@@ -1,7 +1,7 @@
 """Degerlendirme: normal mod (EMA 0.5), klasik derin mod (3x3 + EMA 0.8) ve YZ, ayni karelerde.
 
   python -m ai.evaluate                                    # sentetik test + guvenlik testleri + PNG
-  python -m ai.evaluate --real C:/Users/Dex/.nvg-ai/veri   # Pi'den gelen gercek yiginlar da
+  python -m ai.evaluate --real ~/.nvg-ai/veri   # Pi'den gelen gercek yiginlar da
 
 Olculer normalize uzayda (siyah = 0, sahnenin %99.5'i = 1). PSNR yuksek = temize yakin.
 Guvenlik testleri (tasarimdaki "asla olmamasi gerekenler"):

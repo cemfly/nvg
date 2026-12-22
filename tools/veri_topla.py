@@ -113,7 +113,7 @@ def main():
         cam.stop()
         cam.close()
     print(f"bitti: {out} ({time.time() - t0:.0f} sn). PC'ye almak icin (PowerShell):", flush=True)
-    print(f"  scp.exe -r rdm@<pi-ip>:{out} C:\\Users\\Dex\\.nvg-ai\\veri\\", flush=True)
+    print(f"  scp.exe -r rdm@<pi-ip>:{out} <PC'deki klasor>", flush=True)
 
 
 if __name__ == "__main__":
