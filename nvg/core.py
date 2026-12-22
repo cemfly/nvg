@@ -1,0 +1,183 @@
+"""0.6 cekirdegi: hafiza + hareket kapisi + uc olcekli tablo, istege bagli kucuk ag. Referans (numpy) surumu;
+hizli yol nvg/core.c, egitim esi ai/core_model.py. Ucunun esitligi testlerde sinanir.
+
+Lite 3'ten gelen fikirler: hareket gorunen kareye hemen girer ama hafizaya ancak kalici olunca yazilir;
+uzamsal duzeltme yalniz gosterilir, hafizaya girmez. Farklar (22 Ara 2026, docs/inceleme):
+  - kapinin toleransi parlakliga degil kenar egimine bagli (Lite 3 los zeminde yuruyen insani siliyordu)
+  - zayif ama israrli degisim de kabul edilir (hayalet kalmasin)
+  - gelen kare piksel altina oturtulur, hafiza yalniz tam piksel kayar; roll ve yaklasma da izlenir
+  - gurultu kazanctan hesaplanir, birim pozlamadan bagimsiz: her isikta ayni hat
+"""
+import numpy as np
+
+from nvg import track
+from nvg.pipeline import _half, box_blur, shift_fill
+
+SHOT_G, READ_G, READ_0 = 0.00302, 0.0576, 0.337   # DN varyansi = SHOT_G*g*isaret + (READ_G*g)^2 + READ_0^2 (10x-22x kayitlari)
+REF_US, REF_GAIN = 66351.0, 21.787                # isik birimi: bu pozlama ve kazanctaki DN
+MIN_WEIGHT, R_MAX = 0.018, 1.5
+SLOPE, LEVEL = 0.4, 0.01                          # kapi toleransi: hizalama hatasi (piksel), oransal isik oynamasi
+PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
+TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
+HID = 2
+LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
+
+
+def exposure_scale(us, gain):
+    """karenin DN'ini ortak isik birimine ceviren carpan"""
+    return REF_US * REF_GAIN / max(us * gain, 1.0)
+
+
+def noise(gain=REF_GAIN, scale=1.0):
+    """(k, r): ortak birimde varyans = k*isaret + r^2"""
+    return SHOT_G * gain * scale, float(np.hypot(READ_G * gain, READ_0)) * scale
+
+
+def vst(s, k, r):
+    """gurultuyu her isikta 1 yapan donusum"""
+    return np.float32(2.0 / k * np.sqrt(np.maximum(k * s + r * r, 0.0)))
+
+
+def unvst(v, k, r):
+    return np.float32(((0.5 * k * np.maximum(v, 0.0)) ** 2 - r * r) / k)
+
+
+def slope(m):
+    """hafizada bir piksellik kaymanin yaratacagi en buyuk fark, 3x3 arti cevrede"""
+    p = np.pad(box_blur(m, 3), 1, mode="edge")
+    g = np.maximum(np.abs(p[1:-1, 2:] - p[1:-1, :-2]), np.abs(p[2:, 1:-1] - p[:-2, 1:-1])) * 0.5
+    q = np.pad(g, 1, mode="edge")
+    return np.maximum.reduce([g, q[:-2, 1:-1], q[2:, 1:-1], q[1:-1, :-2], q[1:-1, 2:]])
+
+
+def gate(cur, mem, var, black, speed):
+    """0..1: bu piksel gercekten degisti mi? (tek piksel, 3x3 ve 6x6 kanit)"""
+    delta = cur - mem
+    z = delta / np.sqrt(1 + var + (LEVEL * (mem - black)) ** 2 + (SLOPE * slope(mem)) ** 2)
+    near, single = np.abs(box_blur(z, 3)) * 3, np.abs(z)
+    thr = 3.9 + 1.9 * min(1.0, speed / 2.0)
+    block = (np.abs(box_blur(_half(z), 3)) * 6 - thr).repeat(2, 0).repeat(2, 1)
+    g = np.clip(np.maximum(np.maximum(near - 4.4, single - 5.7), np.minimum(block, near)) * .85, 0, 1)
+    return np.float32(g * np.minimum(box_blur(g, 3) * 2.25 + np.maximum(single - 4, 0), 1))
+
+
+def fuse(cur, mem, var, hold, g0, dg=0.0, ds=0.0):
+    """(gosterilecek birlesim, gurultu varyansi, yeni hafiza, varyansi, israr sayaci)"""
+    g = np.clip(g0 + dg, 0, 1)
+    hold = np.clip(hold + np.where(box_blur(g, 3) > PERSIST_G, 1, -1), 0, PERSIST + 1)
+    adopt = np.clip(np.clip(hold - (PERSIST - 1), 0, 1) + ds, 0, 1)
+    base = np.maximum(var / (1 + var), MIN_WEIGHT)
+    w = np.maximum(base, g)
+    save = np.maximum(np.where(adopt > 0, base, base * (1 - g)), adopt * np.maximum(g, ADOPT))
+    delta = cur - mem
+    return tuple(np.float32(a) for a in (mem + w * delta, (1 - w) ** 2 * var + w * w, mem + save * delta,
+                                         (1 - save) ** 2 * var + save * save, hold))
+
+
+def lut_correction(x, sigma, table):
+    """Lite 3 tablosu: uc ayrinti bandindan cikarilacak gurultu (gurultu biriminde, +-R_MAX)"""
+    a = box_blur(x, 3)
+    b = box_blur(a, 5)
+    hi, mid, broad = (x - a) / sigma, (a - b) / sigma, (b - box_blur(b, 7)) / sigma
+    i = np.minimum(np.abs(hi) * 3, 15).astype(np.int32) * 12 + np.minimum(np.abs(mid) * 9, 11).astype(np.int32)
+    i = i * 8 + np.minimum(np.abs(broad) * 12, 7).astype(np.int32)
+    i = i * 4 + np.clip(box_blur(np.abs(mid), 3) * 6 - 1, 0, 3).astype(np.int32)
+    k = table[0].take(i) * hi + table[1].take(i) * mid + table[2].take(i) * broad
+    return np.clip(k * (1 - .26 * np.clip(np.abs(mid) + np.abs(broad) - .7, 0, 1)), -R_MAX, R_MAX)
+
+
+def load_table(path):
+    with np.load(path, allow_pickle=False) as z:
+        if z["version"].item() != LUT_VERSION:
+            raise ValueError("tablo surumu yanlis")
+        t = z["weights"]
+    if t.shape != (3, LUT_SIZE) or t.dtype.kind != "f" or not np.all((t >= 0) & (t <= 1)):
+        raise ValueError("tablo katsayilari gecersiz")
+    return np.ascontiguousarray(t, np.float32)
+
+
+class Core:
+    """step(s, k, r) -> temiz goruntu (ortak isik birimi). net: planes -> (dg, ds, dr, gizli) ya da None"""
+
+    def __init__(self, table, net=None):
+        self.table, self.net = table, net
+        self.tracker = track.Tracker()
+        self.reset()
+
+    def reset(self):
+        self.mem = self.var = self.hold = self.hid = None
+        self.par = noise()
+        self.base = (0.0, 0.0, 0.0, 0.0)           # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
+        self.sigma = None                          # son goruntunun beklenen gurultusu (VST birimi)
+
+    @property
+    def speed(self):
+        return float(np.hypot(*self.tracker.vel))
+
+    def _start(self, cur):
+        self.mem, self.var, self.hold = cur, np.ones_like(cur), np.zeros_like(cur)
+        self.hid = np.zeros((HID,) + cur.shape, np.float32)
+        self.base = (0.0, 0.0, 0.0, 0.0)
+
+    def _convert(self, k, r):
+        """pozlama/kazanc degisti: hafizayi yeni gurultu birimine cevir"""
+        k0, r0 = self.par
+        lin = unvst(self.mem, k0, r0)
+        pos = np.maximum(lin, 0)
+        self.var = np.float32(self.var * (k0 * pos + r0 * r0) / (k * pos + r * r))
+        self.mem = vst(lin, k, r)
+
+    def _align(self, cur):
+        """kareyi hafizaya oturt; doner: oturtulmus kare, yeni acilan yerler"""
+        pose = self.tracker.find(self.mem, cur, self.var, self.base)
+        if pose is None:
+            return None, None
+        dy, dx, th, zm = pose
+        ny, nx = int(np.rint(dy)), int(np.rint(dx))
+        fy, fx = dy - ny - th * nx - zm * ny, dx - nx + th * ny - zm * nx
+        self.base = (fy, fx, th, zm)
+        moved = track.resample(cur, fy, fx, th, zm) if any(abs(v) > 1e-3 for v in self.base) else cur
+        fresh = np.zeros(cur.shape, bool)
+        if ny or nx:
+            fresh = shift_fill(np.zeros_like(cur), ny, nx, np.ones_like(cur)) > 0
+            self.mem = shift_fill(self.mem, ny, nx, moved)
+            self.var = shift_fill(self.var, ny, nx, np.ones_like(cur))
+            self.hold = shift_fill(self.hold, ny, nx, np.zeros_like(cur))
+            self.hid = np.stack([shift_fill(h, ny, nx, np.zeros_like(cur)) for h in self.hid])
+        return moved, fresh
+
+    def _regrid(self):
+        """hafiza izgarasi kameraya gore fazla dondu/olceklendi: bir kez yeniden ornekle"""
+        fy, fx, th, zm = self.base
+        if max(abs(th), abs(zm)) > TURN_MAX:
+            back = (-fy, -fx, -th, -zm)
+            self.mem = track.resample(self.mem, *back)
+            self.base = (0.0, 0.0, 0.0, 0.0)
+
+    def step(self, s, k=None, r=None):
+        k, r = (k, r) if k else noise()
+        cur = vst(s, k, r)
+        fresh = None
+        if self.mem is not None:
+            if (k, r) != self.par:
+                self._convert(k, r)
+            moved, fresh = self._align(cur)
+        self.par = (k, r)
+        if self.mem is None or moved is None:
+            self._start(cur)
+            moved = cur
+        g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed)
+        dg = ds = dr = 0.0
+        if self.net is not None:
+            dg, ds, dr, self.hid = self.net(moved, self.mem, self.var, g0, self.hold, self.hid)
+        out, noise_v, self.mem, self.var, self.hold = fuse(moved, self.mem, self.var, self.hold, g0, dg, ds)
+        if fresh is None:                          # ilk kare: tek olcum
+            noise_v, self.var, self.hold = np.ones_like(cur), np.ones_like(cur), np.zeros_like(cur)
+        elif fresh.any():                          # gecmis ve guncel ornek ayni: tek olcum say
+            noise_v[fresh] = self.var[fresh] = 1
+            self.hold[fresh] = 0
+        sigma = np.sqrt(noise_v)
+        out = out + sigma * np.clip(dr - lut_correction(out, sigma, self.table), -R_MAX, R_MAX)
+        self.sigma = sigma
+        self._regrid()
+        return unvst(out, k, r)

@@ -1,0 +1,295 @@
+"""0.6 sinavi: gercek karanlik kayitlar + gercek gurultu + gercege yakin kafa hareketi (piksel alti salinim, el
+titremesi, donus, yana yatma, yuruyus sarsintisi) ve hareketli hedefler. Bir model yalniz 'temizlik' ile
+secilmez: hareket kapisi kapali bir suzgec en temiz gorunur ama yuruyen insani siler (22 Ara 2026).
+
+  python -m ai.exam                       (cekirdek, Pi'deki 294K ile karsilastirmali)
+  python -m ai.exam --net a.onnx b.onnx   (cekirdek + ag)        --quick: 4 sahne
+Kayitlar .nvg-ai/ham ve .nvg-ai/gece; 019 yok (cekilirken isik degismis).
+"""
+import json
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(_k, "1")
+import numpy as np
+
+from nvg import core as C
+from nvg import memory as M
+from nvg import pipeline as pl
+from nvg import raw, track
+
+HOME, ROOT = Path.home() / ".nvg-ai", Path(__file__).resolve().parents[1]
+SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
+QUICK = ("gece", "002", "006", "017")
+DEG = 240 / 43.0
+CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
+BASE = "294K cihaz"
+MASK = pl.circle_mask()
+MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
+_Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
+
+
+# ---- sahne ve hareket
+def scene(name):
+    """(ortalama DN, birim gurultu kareleri)"""
+    if name == "gece":
+        r = np.load(HOME / "gece" / "001.npz")["R"].astype(np.float32) / 36 - raw.DARK
+    else:
+        p = np.load(HOME / "ham" / name / "gece66.npz")["planes"]
+        r = np.stack([raw.planes_to_sums(x) for x in p]).astype(np.float32) / 36 - raw.DARK
+    m = r[120:].mean(axis=0)
+    n = r[:120] - m
+    n -= pl.big_blur(np.float32(n.mean(axis=0)), 31)                 # kayit sirasinda isigin yavas degismesi gurultu degil
+    k, q = C.noise()
+    return m, np.float32(np.clip(n / np.sqrt(k * np.maximum(m, 0) + q * q), -8, 8))
+
+
+def path(t, kind):
+    """kameranin konumu: (y, x, yatma, olcek)"""
+    s = lambda a, f, p: a * np.sin(2 * np.pi * f * t + p)            # noqa: E731
+    y, x = s(1.3, .31, .4) + s(.45, .93, 2) + s(.10, 8.3, 1), s(1.6, .27, 1.1) + s(.5, 1.1, .3) + s(.12, 7.1, 2)
+    th, zm = s(.008, .23, 1), 0.0
+    if kind == "walk":
+        y, x, th, zm = y + s(4, 1.9, 0), x + s(3, .95, .5), th + s(.015, .95, 1.5), .012 * t
+    elif kind:
+        w = kind * DEG / 110.0
+        u = w * max(0.0, t - 1.2)
+        y, x, th = y + 20 * np.sin(.7 * u), x + 110 * np.sin(u), th + .025 * np.sin(.8 * u)
+    return y, x, th, zm
+
+
+def view(big, pose):
+    y, x, th, zm = pose
+    iy, ix = int(np.floor(y)), int(np.floor(x))
+    a = big[348 + iy:612 + iy, 348 + ix:612 + ix]
+    return track.resample(a, y - iy, x - ix, th, zm)[12:252, 12:252]
+
+
+def frames(mean, unit, case, sec=3.8):
+    """(kare, keskin referans, pozlama telafisi, zaman)"""
+    kind, dim = CASES[case]
+    fast = kind == "walk" or kind >= 11
+    fps, exp, c = (20, .033, 2.0) if fast else (15, .066, 1.0)
+    big = np.float32(np.pad(mean, 360, mode="reflect") * dim)
+    k, q = C.noise(scale=c)
+    for i in range(int(sec * fps)):
+        t = i / fps
+        blur = sum(view(big, path(t + exp * u, kind)) for u in (.1, .3, .5, .7, .9)) / 5
+        yield (np.float32(blur + unit[(i * 7) % len(unit)] * np.sqrt(k * np.maximum(blur, 0) + q * q)),
+               view(big, path(t + exp / 2, kind)), c, t)
+
+
+# ---- olcut
+def hp(a):
+    return a - pl.big_blur(np.float32(a), 31)
+
+
+def dark_mask(ref):
+    """gorunen alanin karanlik %80'i, parlak yerlerin cevresi haric"""
+    hi = ref > np.percentile(ref[MASK], 80)
+    return MASK & ~hi & (pl.box_blur(np.float32(hi & (ref > 40)), 17) < 1e-6)
+
+
+def score(out, ref, m):
+    """ince ayrintida sinyal/gurultu gucu, ekrandaki tonla. Gozun gormeyecegi kucuk kayma, donme ve olcek
+    farki (<~0.5 px) cezalandirilmaz: referansin egimleri de aciklayici olarak girer"""
+    o, r = raw.tone(np.float32(out)), raw.tone(np.float32(ref))
+    gy, gx = np.gradient(r)
+    A = np.stack([hp(v)[m] for v in (r, gx, gy, gy * _X - gx * _Y, gy * _Y + gx * _X)], 1).astype(np.float64)
+    b = hp(o)[m].astype(np.float64)
+    A, b = A - A.mean(axis=0), b - b.mean()
+    k = np.linalg.lstsq(A, b, rcond=None)[0]
+    return 0.0 if k[0] <= 0 else float(((A @ k) ** 2).sum() / max(((b - A @ k) ** 2).sum(), 1e-12))
+
+
+# ---- modeller: ad -> yeni bir step(s, c) ureten fonksiyon
+_S = {}
+
+
+def _session(p):
+    if p not in _S:
+        import onnxruntime as ort
+        o = ort.SessionOptions()
+        o.intra_op_num_threads = o.inter_op_num_threads = 1
+        s = ort.InferenceSession(str(p), o, providers=["CPUExecutionProvider"])
+        n = s.get_inputs()[0].name
+        _S[p] = lambda x: s.run(None, {n: x})[0]
+    return _S[p]
+
+
+def late(d):
+    """nvg.memory.Worker'in en iyi hali: sonuc bir kare geriden, o anki konuma kaydirilmis"""
+    back, front, st = M.Tracker(), M.Tracker(), [None]
+
+    def step(s, c):
+        s = pl.row_fix(np.float32(s))
+        out = s
+        if st[0] is not None:
+            ref, clean, k = st[0]
+            ref = ref if k == c else np.float32(M.vst(clean, c))
+            sh = front.find(ref, np.float32(M.vst(s, c)))
+            out = pl.box_blur(s, 3) if sh is None else pl.shift_fill(clean, *sh, s)
+        clean = np.float32(d.step(s, M._track(back, d, s, c), c))
+        st[0] = np.float32(M.vst(clean, c)), clean, c
+        return np.float32(out)
+    return step
+
+
+def make(name, still=False):
+    """still: izleyici kapali (duz zeminde yalniz suzgec sinanir)"""
+    if name == BASE:
+        d = M.MemoryDenoiser(_session(ROOT / "models/nvg_hafiza_294.onnx"))
+        if still:                                                    # gecikmesi goruntuyu kaydirir, suzgeci bozmaz
+            return lambda s, c: np.float32(d.step(pl.row_fix(np.float32(s)), (0, 0), c))
+        return late(d)
+    from nvg.net import Net
+    core = C.Core(C.load_table(ROOT / "models/nvg_tablo.npz"), None if name == "cekirdek" else Net(_session(Path(name))))
+    if still:
+        core.tracker.find = lambda mem, cur, var, base: (0.0, 0.0, 0.0, 0.0)
+    return lambda s, c: core.step(pl.row_fix(np.float32(s)), *C.noise(scale=c))
+
+
+# ---- gorevler
+def run_clean(a):
+    name, case, models = a
+    fr = list(frames(*scene(name), case))
+    out = {}
+    for m in models:
+        step, got = make(m), []
+        for s, ref, c, t in fr:
+            o = step(s, c)
+            if t > 2:
+                d = dark_mask(ref)
+                got.append((score(o, ref, d) if d.sum() > 2000 else np.nan, score(o, ref, MASK)))
+        out[m] = np.nanmedian(np.array(got), axis=0).tolist()
+    return "clean", name, case, out
+
+
+def _pair(model, bg, draw, n, keep, still=True, unit=None):
+    """ayni gurultuyle hedefli/hedefsiz iki gecis; keep(i, fark) olcer"""
+    k, q = C.noise()
+    a, b = make(model, still), make(model, still)
+    sd = np.sqrt(k * bg + q * q)
+    for i in range(n):
+        x = np.float32(bg + unit[i % 120] * sd)
+        keep(i, a(x + draw(i), 1.0) - b(x, 1.0))
+
+
+def run_targets(a):
+    model, bg, unit = a
+    k, q = C.noise()
+    sd = float(np.sqrt(k * bg + q * q))
+    out, xs = {}, (30, 75, 120, 165)
+    for v in (.5, 1, 2):                                             # uzakta yuruyen insan: 4x9 piksel
+        lev, got = (1.5 * sd, 3 * sd), [[], []]
+
+        def boxes(i):
+            return [[(y, int(round(x + v * max(0, i - 10)))) for x in xs] for y in (70, 150)]
+
+        def draw(i):
+            p = np.zeros((240, 240), np.float32)
+            for L, row in zip(lev, boxes(i)):
+                for y, x in row:
+                    p[y:y + 9, x:x + 4] = L
+            return p
+
+        def keep(i, d):
+            if i >= 24:
+                for g, L, row in zip(got, lev, boxes(i)):
+                    g.append(np.mean([d[y:y + 9, x:x + 4].mean() for y, x in row]) / L)
+        _pair(model, bg, draw, 46, keep, unit=unit)
+        out[f"yuruyen {v}"] = [float(np.mean(g)) for g in got]
+    lev, ys, G = [m * sd for m in (1, 1.5, 2.5, 5)], (30, 75, 120, 165), []
+
+    def draw2(i):                                                    # 20-49: gelip duran insan, sonra gider
+        p = np.zeros((240, 240), np.float32)
+        if 20 <= i < 50:
+            for y, L in zip(ys, lev):
+                for x in (45, 85, 125, 165):
+                    p[y:y + 20, x:x + 8] = L
+        return p
+
+    def keep2(i, d):
+        G.append([np.mean([d[y + 1:y + 19, x + 1:x + 7].mean() for x in (45, 85, 125, 165)]) / L for y, L in zip(ys, lev)])
+    _pair(model, bg, draw2, 70, keep2, unit=unit)
+    G = np.array(G)
+    out["duran 1 sn"], out["hayalet 1 sn"] = G[34:37].mean(axis=0).tolist(), G[64:67].mean(axis=0).tolist()
+    if bg == 3:
+        f = make(model, True)
+        for i in range(40):
+            o = f(np.float32(3 + unit[i] * sd), 1.0)
+        out["leke"] = float(pl.box_blur(hp(o), 7)[MASK].std())
+    return "target", model, bg, out
+
+
+def run_walker(a):
+    """gercek sahne, dogal salinim, izleyici acik: 5x14 piksellik insan yuruyor (2.5 gurultu). Ne kadari ekranda?"""
+    name, model, gain = a
+    mean, unit = scene(name)
+    big = np.float32(np.pad(mean * gain, 360, mode="reflect"))
+    k, q = C.noise()
+    on, off, got = make(model), make(model), []
+    for i in range(54):
+        pose = path(i / 15, 0)
+        s = view(big, pose)
+        sd = np.sqrt(k * np.maximum(s, 0) + q * q)
+        p = np.zeros((240, 240), np.float32)
+        spots = [(y, int(round(x + (1.2 * (i - 16) if i > 16 else 0)))) for y in (70, 150) for x in (50, 100, 150)]
+        for y, x in spots:
+            p[y:y + 14, x:x + 5] = 2.5
+        p *= sd
+        n = unit[(i * 7) % 120] * sd
+        d = on(s + p + n, 1.0) - off(s + n, 1.0)
+        if i > 26:
+            got.append(float(d[p > 0].sum() / p[p > 0].sum()))
+    return "walker", f"{name}x{gain}", model, float(np.median(got))
+
+
+def main():
+    args = sys.argv[1:]
+    quick = "--quick" in args
+    nets = [a for a in args[args.index("--net") + 1:] if not a.startswith("--")] if "--net" in args else []
+    models = [BASE, "cekirdek", *nets]
+    sc = QUICK if quick else SCENES
+    unit = scene("017")[1]
+    jobs = [(run_clean, (s, c, models)) for s in sc for c in CASES]
+    jobs += [(run_targets, (m, bg, unit)) for m in models for bg in (3, 30, 100)]
+    jobs += [(run_walker, (s, m, g)) for m in models for s, g in (("006", 1), ("018", 1), ("018", 5))]
+    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}}
+    with ProcessPoolExecutor(min(16, max(2, (os.cpu_count() or 4) - 6))) as ex:
+        for f in [ex.submit(*j) for j in jobs]:
+            kind, a, b, v = f.result()
+            res[kind].setdefault(a, {})[b] = v
+    report(res, models, sc)
+    if "--json" in args:
+        Path(args[args.index("--json") + 1]).write_text(json.dumps(res), encoding="utf-8")
+    print(f"{time.time() - t:.0f} sn")
+
+
+def report(res, models, sc):
+    short = {m: (m if len(m) < 14 else Path(m).parent.name + "/" + Path(m).stem)[-24:] for m in models}
+    for k, ad in ((0, "karanlik bolge"), (1, "tum goruntu")):
+        print(f"\n{ad}: ince ayrinti gucu, Pi'deki 294K'ya oran (geometrik ort. / kazanilan sahne)")
+        print(" " * 24 + "".join(f"{c:>11}" for c in CASES))
+        for m in models:
+            row = []
+            for c in CASES:
+                r = [max(res["clean"][s][c][m][k], .02) / max(res["clean"][s][c][BASE][k], .02) for s in sc]
+                r = [x for x in r if np.isfinite(x)]
+                row.append(f"{np.exp(np.mean(np.log(r))):.2f} /{sum(x > 1.02 for x in r)}")
+            print(f"{short[m]:24}" + "".join(f"{x:>11}" for x in row))
+    print("\nekranda kalan kontrast (1 = tam)" + " " * 4 + "yuruyen 4x9, 1.5|3 gurultu: 0.5 / 1 / 2 px/kare" + " " * 6 + "duran 1 sn (1|1.5|2.5|5)   hayalet 1 sn")
+    for m in models:
+        for bg in (3, 30, 100):
+            r = res["target"][m][bg]
+            print(f"{short[m]:24} {bg:>3} DN  " + "  ".join("%.2f|%.2f" % tuple(r[f"yuruyen {v}"]) for v in (.5, 1, 2)) + "     " +
+                  "|".join(f"{x:.2f}" for x in r["duran 1 sn"]) + "   " + "|".join(f"{x:.2f}" for x in r["hayalet 1 sn"]) + (f"   leke {r['leke']:.3f} DN" if bg == 3 else ""))
+    print("\ngercek sahnede yuruyen insan (izleyici acik, 2.5 gurultu): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['walker'][s][m]:.2f}" for s in res["walker"]) for m in models))
+
+
+if __name__ == "__main__":
+    main()
