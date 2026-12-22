@@ -25,6 +25,41 @@ def cubic(f):
     return np.stack([-.5 * f + f * f - .5 * f**3, 1 - 2.5 * f * f + 1.5 * f**3, .5 * f + 2 * f * f - 1.5 * f**3, -.5 * f * f + .5 * f**3])
 
 
+# Lanczos-3'un (toplami 1) f'ye gore polinomu; w3..w5 simetriden: w5(f) = w0(1 - f)
+SHARP = np.float32([[.0000249, .2053509, -.3130875, -.2591175, .7041457, -.4044743, .0671366],
+                    [-.0000512, -.8242272, 1.1189360, .4479108, -1.1532193, .3988524, .0118550],
+                    [1.0001032, -.0055976, -1.6843391, -.4316305, 1.6918200, -.4914766, -.0789915]])
+
+
+def sharp6(f):
+    f = np.asarray(f, np.float32)
+    g = lambda c, t: sum(c[i] * t ** i for i in range(7))                              # noqa: E731
+    return [g(SHARP[k], f) for k in (0, 1, 2)] + [g(SHARP[k], 1 - f) for k in (2, 1, 0)]
+
+
+def _soft(v, a, b):
+    """keskin kenarda tasma siniri: iki komsunun arasi + 2 gurultu + farkin %12'si (isigin cevresinde siyah cizgi olmasin)"""
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    t = 2 + .12 * (hi - lo)
+    return np.clip(v, lo - t, hi + t)
+
+
+def place(a, dy, dx, th=0.0, zm=0.0):
+    """resample'in keskin (6 noktali) surumu, VST birimindeki kare icin: hafizaya giren kare bununla oturtulur.
+    22 Ara 2026: 4 noktali kubik, ince ayrintinin %21'ini siliyordu; bu %11"""
+    h, w = a.shape
+    y, x = np.arange(h, dtype=np.float32)[:, None], np.arange(w, dtype=np.float32)[None]
+    cy, cx = (h - 1) / 2, (w - 1) / 2
+    ty = y + dy + th * (x - cx) + zm * (y - cy)
+    iy = np.floor(ty).astype(np.intp)
+    p = [a[np.clip(iy - 2 + k, 0, h - 1), np.arange(w)[None]] for k in range(6)]
+    b = _soft(sum(g * q for g, q in zip(sharp6(ty - iy), p)), p[2], p[3])
+    tx = x + dx - th * (y - cy) + zm * (x - cx)
+    ix = np.floor(tx).astype(np.intp)
+    p = [b[np.arange(h)[:, None], np.clip(ix - 2 + k, 0, w - 1)] for k in range(6)]
+    return np.float32(_soft(sum(g * q for g, q in zip(sharp6(tx - ix), p)), p[2], p[3]))
+
+
 def resample(a, dy, dx, th=0.0, zm=0.0):
     """a(q + u(q)): yeni kareyi hafizanin izgarasina oturtur. Iki gecisli kubik; disarisi kenar tekrari"""
     h, w = a.shape

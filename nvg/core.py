@@ -16,7 +16,7 @@ from nvg.pipeline import _half, box_blur, shift_fill
 SHOT_G, READ_G, READ_0 = 0.00302, 0.0576, 0.337   # DN varyansi = SHOT_G*g*isaret + (READ_G*g)^2 + READ_0^2 (10x-22x kayitlari)
 REF_US, REF_GAIN = 66351.0, 21.787                # isik birimi: bu pozlama ve kazanctaki DN
 MIN_WEIGHT, R_MAX = 0.018, 1.5
-SLOPE, LEVEL = 0.4, 0.01                          # kapi toleransi: hizalama hatasi (piksel), oransal isik oynamasi
+SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hatasi (piksel), oransal isik oynamasi
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
 HID = 2
@@ -136,7 +136,7 @@ class Core:
         ny, nx = int(np.rint(dy)), int(np.rint(dx))
         fy, fx = dy - ny - th * nx - zm * ny, dx - nx + th * ny - zm * nx
         self.base = (fy, fx, th, zm)
-        moved = track.resample(cur, fy, fx, th, zm) if any(abs(v) > 1e-3 for v in self.base) else cur
+        moved = track.place(cur, fy, fx, th, zm) if any(abs(v) > 1e-3 for v in self.base) else cur
         fresh = np.zeros(cur.shape, bool)
         if ny or nx:
             fresh = shift_fill(np.zeros_like(cur), ny, nx, np.ones_like(cur)) > 0
@@ -151,7 +151,7 @@ class Core:
         fy, fx, th, zm = self.base
         if max(abs(th), abs(zm)) > TURN_MAX:
             back = (-fy, -fx, -th, -zm)
-            self.mem = track.resample(self.mem, *back)
+            self.mem = track.place(self.mem, *back)
             self.base = (0.0, 0.0, 0.0, 0.0)
 
     def step(self, s, k=None, r=None):

@@ -129,6 +129,7 @@ def test_training_twin_matches_numpy():
             cur, mem, var, hold, hid = C.vst(_noisy(_look(big, 4, 8), rng), K, R), c.mem.copy(), c.var.copy(), c.hold.copy(), c.hid.copy()
             pose = (.3, -.2, .002, .001)
             assert np.abs(T.resample(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.resample(cur, *pose)).max() < 2e-3
+            assert np.abs(T.place(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.place(cur, *pose)).max() < 5e-3
             assert np.array_equal(T.shift(t(cur), torch.tensor([[3, -5]]), t(mem))[0][0, 0].numpy(), __import__("nvg.pipeline", fromlist=["x"]).shift_fill(cur, 3, -5, mem))
             o, m, v, h, hd = T.step(use, t(cur), t(mem), t(var), t(hold), torch.from_numpy(hid)[None], torch.tensor(2 * R / K).view(1, 1, 1, 1), torch.tensor(1.2).view(1, 1, 1, 1))
             g0 = C.gate(cur, mem, var, 2 * R / K, 1.2)

@@ -27,6 +27,8 @@ try:
     FAST = fast.load()                       # C surumu ayni sonucu ~30 kat hizli verir
 except Exception:
     FAST = None
+for _k in filter(None, os.environ.get("NVG_CORE", "").split(",")):   # ayar taramasi: NVG_CORE="SLOPE=.3,LEVEL=0"
+    setattr(C, _k.split("=")[0], float(_k.split("=")[1]))
 HOME, ROOT = Path.home() / ".nvg-ai", Path(__file__).resolve().parents[1]
 SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
 QUICK = ("gece", "002", "006", "017")

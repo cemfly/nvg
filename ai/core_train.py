@@ -109,7 +109,7 @@ class Sim:
         dv, dr, has = torch.complex(self.z(b), self.z(b)) * 2.5, self.u(4, 26, b), self.p(.3, b)
         flick = torch.where(self.p(.3, b, 1), 1 + .008 * self.z(b, t), torch.ones(b, t, device=self.dev))
         fpn, rowamp = self.z(b, n, n) * self.u(0, .08, b, 1, 1), self.u(0, .07, b, 1, 1)
-        real = self.p(.5, b)
+        real, level = self.p(.5, b), self.u(.93, 1.1, b, 1, 1)                     # gurultu modeli birebir tutmayabilir
         N0, hN, wN = self.noise.shape
         i0 = torch.randint(N0 - t + 1, (b,), generator=self.g, device=self.dev).tolist()
         y0 = torch.randint(hN - n + 1, (b,), generator=self.g, device=self.dev).tolist()
@@ -129,7 +129,7 @@ class Sim:
             s = (s + sd * (con[..., None, None] * cov).sum(1)).clamp(0, 4000) * flick[:, j, None, None]
             u = torch.where(real[:, None, None], nz[:, j], self.z(b, n, n) + rowamp * self.z(b, n, 1) + fpn)
             clean.append(s)
-            noisy.append(s + r[:, j, None, None] * u + torch.sqrt(k[:, j, None, None] * s) * self.z(b, n, n))
+            noisy.append(s + level * (r[:, j, None, None] * u + torch.sqrt(k[:, j, None, None] * s) * self.z(b, n, n)))
             mask.append(((cov > .5) & (con[..., None, None] != 0)).any(1).float())
         m = torch.stack(mask, 1)
         ghost = F.max_pool3d(F.pad(m[:, None], (0, 0, 0, 0, 4, 0)), (5, 1, 1), 1)[:, 0]        # nesne ya da az once biraktigi yer
@@ -168,8 +168,8 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
         n = (u[:, :2] + err[:, :2]).round()
         gd = gd - ga * torch.complex(n[:, 1], n[:, 0])
         u = relpose(ga, gd, a[:, j], d[:, j]) + err
-        cur = T.resample(T.vst(x[:, j, None], K, R), u)
-        tgt = T.resample(T.vst(clean[:, j, None], K, R), u)
+        cur = T.place(T.vst(x[:, j, None], K, R), u)
+        tgt = T.place(T.vst(clean[:, j, None], K, R), u)
         n = n.long()
         mem, ok = T.shift(mem, n, cur)
         var, hold = T.shift(var, n, torch.ones_like(var))[0], T.shift(hold, n, torch.zeros_like(hold))[0]
@@ -184,7 +184,7 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
         tgts.append(tgt)
         turn = (u[:, 2:].abs().amax(1) > C.TURN_MAX)
         if turn.any():
-            back = T.resample(mem, relpose(a[:, j], d[:, j], ga, gd))
+            back = T.place(mem, relpose(a[:, j], d[:, j], ga, gd))
             mem = torch.where(turn[:, None, None, None], back, mem)
             ga, gd = torch.where(turn, a[:, j], ga), torch.where(turn, d[:, j], gd)
     return torch.stack(outs, 1), torch.stack(tgts, 1)

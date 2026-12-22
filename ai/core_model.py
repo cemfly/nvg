@@ -5,6 +5,7 @@ import torch.nn.functional as F
 
 from nvg import core as C
 from nvg import net as N
+from nvg.track import SHARP
 
 SIZES = {"28": (16, 32), "60": (16, 32, 48), "35": (16, 32, 32)}
 
@@ -64,6 +65,30 @@ def resample(a, u):
     ix = tx.floor()
     wx, ix = cubic(tx - ix), ix.long()
     return sum(wx[k][:, None] * g(t, (ix - 1 + k).clamp(0, w - 1), 3) for k in range(4))
+
+
+def _sharp6(f):
+    g = lambda k, t: ((((((SHARP[k][6] * t + SHARP[k][5]) * t + SHARP[k][4]) * t + SHARP[k][3]) * t + SHARP[k][2]) * t      # noqa: E731
+                       + SHARP[k][1]) * t + SHARP[k][0])
+    return [g(k, f) for k in (0, 1, 2)] + [g(k, 1 - f) for k in (2, 1, 0)]
+
+
+def place(a, u):
+    """nvg.track.place'in toplu esi; a (B,1,H,W) VST biriminde, u (B,4)"""
+    b, ch, h, w = a.shape
+    y, x = torch.arange(h, device=a.device, dtype=a.dtype), torch.arange(w, device=a.device, dtype=a.dtype)
+    Y, X = (y - (h - 1) / 2)[None, :, None], (x - (w - 1) / 2)[None, None]
+    dy, dx, th, zm = (u[:, i, None, None] for i in range(4))
+
+    def line(t, pos, d, n):
+        i = pos.floor()
+        p = [torch.gather(t, d, (i.long() - 2 + k).clamp(0, n - 1)[:, None].expand(b, ch, h, w)) for k in range(6)]
+        v = sum(g[:, None] * q for g, q in zip(_sharp6(pos - i), p))
+        lo, hi = torch.minimum(p[2], p[3]), torch.maximum(p[2], p[3])
+        s = 2 + .12 * (hi - lo)
+        return torch.minimum(torch.maximum(v, lo - s), hi + s)
+    t = line(a, (Y + (h - 1) / 2 + dy + th * X + zm * Y).expand(b, h, w), 2, h)
+    return line(t, (X + (w - 1) / 2 + dx - th * Y + zm * X).expand(b, h, w), 3, w)
 
 
 def shift(x, n, fill):

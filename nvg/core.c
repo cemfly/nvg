@@ -205,6 +205,54 @@ static void resample(const float *a, float *o, int n, const float *u)
 }
 
 API void nvg_resample(in_t a, out_t o, in_t pose) { resample(a, o, N, pose); }
+
+/* nvg.track.place: 6 noktali keskin suzgec, tasma sinirli */
+#define P6(c, t) ((((((c[6] * (t) + c[5]) * (t) + c[4]) * (t) + c[3]) * (t) + c[2]) * (t) + c[1]) * (t) + c[0])
+#define SHARP6(f, a0, a1, a2, a3, a4, a5, out)                                                         \
+    {                                                                                                  \
+        float g_ = 1 - (f), u_ = a2, v_ = a3, lo_ = MIN(u_, v_), hi_ = MAX(u_, v_), t_ = 2 + .12f * (hi_ - lo_); \
+        float s_ = P6(S0, f) * (a0) + P6(S1, f) * (a1) + P6(S2, f) * u_ + P6(S2, g_) * v_ + P6(S1, g_) * (a4) + P6(S0, g_) * (a5); \
+        out = CLIP(s_, lo_ - t_, hi_ + t_);                                                            \
+    }
+static const float S0[7] = {.0000249f, .2053509f, -.3130875f, -.2591175f, .7041457f, -.4044743f, .0671366f};
+static const float S1[7] = {-.0000512f, -.8242272f, 1.1189360f, .4479108f, -1.1532193f, .3988524f, .0118550f};
+static const float S2[7] = {1.0001032f, -.0055976f, -1.6843391f, -.4316305f, 1.6918200f, -.4914766f, -.0789915f};
+
+API void nvg_place(in_t a, out_t o, in_t u)
+{
+    enum { P = 12 };                                /* oturtma kucuk kaymalidir: |kayma| < P - 3 */
+    static float b[NN], pad[N + 2 * P];
+    float dy = u[0], dx = u[1], th = u[2], zm = u[3], c = (N - 1) * .5f;
+    for (int y = 0; y < N; y++) {
+        float t0 = y + dy + zm * (y - c) - th * c, *d = b + y * N;
+        for (int x = 0, e; x < N; x = e) {
+            int i = (int)floorf(t0 + th * x);
+            for (e = x + 1; e < N && (int)floorf(t0 + th * e) == i; e++) {}
+            const float *r[6];
+            for (int k = 0; k < 6; k++) r[k] = a + iclip(i - 2 + k, 0, N - 1) * N;
+            const float *r0 = r[0], *r1 = r[1], *r2 = r[2], *r3 = r[3], *r4 = r[4], *r5 = r[5];
+            for (int j = x; j < e; j++) {
+                float f = t0 + th * j - i;
+                SHARP6(f, r0[j], r1[j], r2[j], r3[j], r4[j], r5[j], d[j]);
+            }
+        }
+    }
+    for (int y = 0; y < N; y++) {
+        const float *s = b + y * N;
+        float t0 = dx - th * (y - c) - zm * c, g = 1 + zm, *d = o + y * N;
+        for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + N + i] = s[N - 1];
+        memcpy(pad + P, s, N * sizeof(float));
+        for (int x = 0, e; x < N; x = e) {
+            int i = (int)floorf(t0 + g * x) - x;
+            for (e = x + 1; e < N && (int)floorf(t0 + g * e) - e == i; e++) {}
+            const float *q = pad + P + iclip(i, 2 - P, P - 4);
+            for (int j = x; j < e; j++) {
+                float f = t0 + g * j - (j + i);
+                SHARP6(f, q[j - 2], q[j - 1], q[j], q[j + 1], q[j + 2], q[j + 3], d[j]);
+            }
+        }
+    }
+}
 API void nvg_resample_wide(in_t a, out_t o, in_t pose) { resample(a, o, WIDE, pose); }
 
 /* nvg.track.fit: 0 uyum, 1 z */

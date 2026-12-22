@@ -130,6 +130,21 @@ def test_is_fast_enough():
     assert np.median(t) < .03
 
 
+def test_place_is_sharp_and_does_not_ring():
+    rng = np.random.default_rng(9)
+    a = np.float32(rng.normal(60, 3, (240, 240)))
+    a[100:140, 100:140] = 450                              # parlak pencere
+    for p in ((.5, -.5, 0, 0), (.21, .4, .0035, -.003), (-3.2, 2.7, -.03, .01)):
+        o = fast.new()
+        fast._lib.nvg_place(a, o, np.float32(p))
+        _near(o, track.place(a, *p), 1.5e-2, share=1e-4)
+        assert o.min() > a[a < 100].min() - .3 * 390                    # kubik/lanczos tasmasi sinirli
+    y, x = np.mgrid[:240, :240]
+    s = np.float32(np.cos(2 * np.pi * .3 * x))                          # ince cizgiler
+    keep = [np.std(f(s, 0, .5)[:, 20:-20]) / np.std(s) for f in (track.resample, track.place)]
+    assert keep[1] > keep[0] + .1 and keep[1] > .9
+
+
 def test_wide_resample():
     a = np.random.default_rng(8).normal(0, 3, (264, 264)).astype(np.float32)
     for p in ((.4, .7, .03, -.01), (.2, .9, 0, 0)):
