@@ -18,7 +18,7 @@ SIGS = {"nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, _F, _F], "nvg_convert
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
         "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _f], "nvg_planes": [_f] * 6 + [_F, _f],
         "nvg_unplanes": [_f, _F, _F] + [_f] * 4, "nvg_fuse": [_f] * 8 + [_u, _f, _I, _f, _f, _f],
-        "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
+        "nvg_despeckle": [_f, _f, _F, _F], "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
 _lib = None
 
 
@@ -120,6 +120,7 @@ class FastCore(C.Core):
             self.lib.nvg_unplanes(o, DEAD, LEAK, dg, ds, dr, self.hid)
         out, sigma = new(), new()
         self.lib.nvg_fuse(moved, self.mem, self.var, self.hold, self.g0, dg, ds, dr, fresh, self.table, C.LUT_SIZE, self.par5, out, sigma)
+        self.lib.nvg_despeckle(out, sigma, C.SPECK, C.SPECK_KEEP)
         self.sigma = sigma
         self._regrid()
         self.lib.nvg_unvst(out, out, k, r)

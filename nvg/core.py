@@ -20,6 +20,7 @@ SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hat
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
 BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kadar piksel bulaniksa guveni dusurulur
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
+SPECK, SPECK_KEEP = 5.0, 0.25                     # komsularinin hepsini bundan az (gurultu) asan yalniz piksel benektir
 HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
 
@@ -92,6 +93,17 @@ def lut_correction(x, sigma, table):
     i = i * 4 + np.clip(box_blur(np.abs(mid), 3) * 6 - 1, 0, 3).astype(np.int32)
     k = table[0].take(i) * hi + table[1].take(i) * mid + table[2].take(i) * broad
     return np.clip(k * (1 - .26 * np.clip(np.abs(mid) + np.abs(broad) - .7, 0, 1)), -R_MAX, R_MAX)
+
+
+def despeckle(x, sigma):
+    """tek piksellik gurultu benekleri: 8 komsusunun hepsinden parlak ya da karanlik, ama az farkla. Uzaktaki tek
+    noktalik isik (farki SPECK gurultuden buyuk) aynen kalir"""
+    p = np.pad(x, 1, mode="edge")
+    n = [p[1 + a:p.shape[0] - 1 + a, 1 + b:p.shape[1] - 1 + b] for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
+    hi, lo, lim = np.maximum.reduce(n), np.minimum.reduce(n), SPECK * sigma
+    up, dn = x - hi, lo - x
+    out = np.where((up > 0) & (up < lim), hi + SPECK_KEEP * up, x)
+    return np.float32(np.where((dn > 0) & (dn < lim), lo - SPECK_KEEP * dn, out))
 
 
 def load_table(path):
@@ -193,7 +205,7 @@ class Core:
             noise_v[fresh] = self.var[fresh] = 1
             self.hold[fresh] = 0
         sigma = np.sqrt(noise_v)
-        out = out + sigma * np.clip(dr - lut_correction(out, sigma, self.table), -R_MAX, R_MAX)
+        out = despeckle(np.float32(out + sigma * np.clip(dr - lut_correction(out, sigma, self.table), -R_MAX, R_MAX)), sigma)
         self.sigma = sigma
         self._regrid()
         return unvst(out, k, r)

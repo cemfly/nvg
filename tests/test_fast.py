@@ -101,6 +101,18 @@ def test_gate_planes_fuse():
     _near(out, f, 2e-3, share=1e-3)                        # tablo hucre sinirinda yuvarlama
 
 
+def test_despeckle_keeps_distant_lights_and_targets():
+    rng = np.random.default_rng(12)
+    x, s = np.float32(rng.normal(40, .4, (240, 240))), np.full((240, 240), .4, np.float32)
+    x[50, 50] += 6                                          # uzaktaki isik: 15 gurultu
+    x[100:104, 100:102] += 1.5                              # kucuk hedef: komsulariyla birlikte
+    y = x.copy()
+    fast._lib.nvg_despeckle(y, s, C.SPECK, C.SPECK_KEEP)
+    _near(y, C.despeckle(x, s), 1e-4)
+    assert y[50, 50] == x[50, 50] and abs(y[100:104, 100:102].mean() - x[100:104, 100:102].mean()) < .3
+    assert np.abs(y - 40)[150:].max() < .85 * np.abs(x - 40)[150:].max()
+
+
 @pytest.mark.parametrize("net", [False, True])
 def test_long_run_matches_numpy(net):
     """donus + yana yatma + pozlama degisimi + ani kopma: iki surum ayni goruntuyu vermeli"""

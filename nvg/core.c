@@ -590,6 +590,30 @@ API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, 
     }
 }
 
+/* nvg.core.despeckle, yerinde */
+API void nvg_despeckle(out_t x, in_t sigma, float limit, float keep)
+{
+    static float up[NN], dn[NN], o[NN];                 /* yatay 3'lu en buyuk / en kucuk */
+    for (int y = 0; y < N; y++) {
+        const float *a = x + y * N;
+        float *u = up + y * N, *d = dn + y * N;
+        for (int i = 1; i < N - 1; i++) u[i] = MAX(a[i], MAX(a[i - 1], a[i + 1])), d[i] = MIN(a[i], MIN(a[i - 1], a[i + 1]));
+        u[0] = MAX(a[0], a[1]), d[0] = MIN(a[0], a[1]), u[N - 1] = MAX(a[N - 1], a[N - 2]), d[N - 1] = MIN(a[N - 1], a[N - 2]);
+    }
+    for (int y = 0; y < N; y++) {
+        int p = MAX(y - 1, 0) * N, q = MIN(y + 1, N - 1) * N, r = y * N;
+        const float *a = x + r, *s = sigma + r;
+        float *b = o + r;
+        for (int i = 0; i < N; i++) {
+            float l = a[MAX(i - 1, 0)], m = a[MIN(i + 1, N - 1)];
+            float hi = MAX(MAX(l, m), MAX(up[p + i], up[q + i])), lo = MIN(MIN(l, m), MIN(dn[p + i], dn[q + i]));
+            float e = a[i] - hi, f = lo - a[i], lim = limit * s[i];
+            b[i] = (e > 0) & (e < lim) ? hi + keep * e : (f > 0) & (f < lim) ? lo - keep * f : a[i];
+        }
+    }
+    memcpy(x, o, sizeof o);
+}
+
 /* ---- ton: nvg/tone.py */
 static inline float flog(float x)                       /* dogal logaritma, x > 0 (Cephes) */
 {

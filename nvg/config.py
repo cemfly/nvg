@@ -73,6 +73,7 @@ class Config:
     core_table: str = "models/nvg_tablo.npz"
     core_net: str = "models/nvg_cekirdek.onnx"              # kucuk ag; bos ya da yoksa agsiz cekirdek
     core_net_ms: float = 45.0      # ag adimi ortalamada bundan uzun surerse 30 sn dinlendirilir
+    core_ms: float = 62.0          # butun karenin islenmesi bundan uzun surerse de (15 FPS = 66 ms)
     # yan ozellikler
     osd: bool = True               # ekranin altinda kucuk yazi: mod ve FPS
     osd_scale: int = 2             # yazi boyu: 3x5 piksel harfin kac kati (2 -> 10 piksel)

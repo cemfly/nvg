@@ -69,8 +69,8 @@ class Engine:
         if self.net is None:
             return
         if self.core.net is not None:
-            if self._net_frames >= WATCH and self.net_ms > self.cfg.core_net_ms:
-                self.log(f"ag yavas ({self.net_ms:.0f} ms): {REST:.0f} sn agsiz")
+            if self._net_frames >= WATCH and (self.net_ms > self.cfg.core_net_ms or self.core_ms > self.cfg.core_ms):
+                self.log(f"ag yavas ({self.net_ms:.0f} ms, kare {self.core_ms:.0f} ms): {REST:.0f} sn agsiz")
                 self._rest_until = self.clock() + REST
                 self._use(False)
         elif self._rest_until is not None and self.clock() >= self._rest_until:
