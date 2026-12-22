@@ -170,16 +170,16 @@ API void nvg_row_fix(in_t s, out_t o)
 static void resample(const float *a, float *o, int n, const float *u)
 {
     static float b[WIDE * WIDE], pad[WIDE + 2 * MAXS + 16];
-    float dy = u[0], dx = u[1], th = u[2], zm = u[3], c = (n - 1) * 0.5f;
+    float dy = u[0], dx = u[1], yx = u[2], yy = u[3], xy = u[4], xx = u[5], c = (n - 1) * 0.5f;
     for (int y = 0; y < n; y++) {
-        float t0 = y + dy + zm * (y - c) - th * c, *d = b + y * n;
+        float t0 = y + dy + yy * (y - c) - yx * c, *d = b + y * n;
         for (int x = 0, e; x < n; x = e) {
-            int i = (int)floorf(t0 + th * x);
-            for (e = x + 1; e < n && (int)floorf(t0 + th * e) == i; e++) {}
+            int i = (int)floorf(t0 + yx * x);
+            for (e = x + 1; e < n && (int)floorf(t0 + yx * e) == i; e++) {}
             const float *r0 = a + iclip(i - 1, 0, n - 1) * n, *r1 = a + iclip(i, 0, n - 1) * n;
             const float *r2 = a + iclip(i + 1, 0, n - 1) * n, *r3 = a + iclip(i + 2, 0, n - 1) * n;
             for (int j = x; j < e; j++) {
-                float f = t0 + th * j - i;
+                float f = t0 + yx * j - i;
                 CUBIC(f, w0, w1, w2, w3);
                 d[j] = w0 * r0[j] + w1 * r1[j] + w2 * r2[j] + w3 * r3[j];
             }
@@ -188,7 +188,7 @@ static void resample(const float *a, float *o, int n, const float *u)
     enum { P = MAXS + 6 };
     for (int y = 0; y < n; y++) {
         const float *s = b + y * n;
-        float t0 = dx - th * (y - c) - zm * c, g = 1 + zm, *d = o + y * n;
+        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * n;
         for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + n + i] = s[n - 1];
         memcpy(pad + P, s, n * sizeof(float));
         for (int x = 0, e; x < n; x = e) {
@@ -222,24 +222,24 @@ API void nvg_place(in_t a, out_t o, in_t u)
 {
     enum { P = 12 };                                /* oturtma kucuk kaymalidir: |kayma| < P - 3 */
     static float b[NN], pad[N + 2 * P];
-    float dy = u[0], dx = u[1], th = u[2], zm = u[3], c = (N - 1) * .5f;
+    float dy = u[0], dx = u[1], yx = u[2], yy = u[3], xy = u[4], xx = u[5], c = (N - 1) * .5f;
     for (int y = 0; y < N; y++) {
-        float t0 = y + dy + zm * (y - c) - th * c, *d = b + y * N;
+        float t0 = y + dy + yy * (y - c) - yx * c, *d = b + y * N;
         for (int x = 0, e; x < N; x = e) {
-            int i = (int)floorf(t0 + th * x);
-            for (e = x + 1; e < N && (int)floorf(t0 + th * e) == i; e++) {}
+            int i = (int)floorf(t0 + yx * x);
+            for (e = x + 1; e < N && (int)floorf(t0 + yx * e) == i; e++) {}
             const float *r[6];
             for (int k = 0; k < 6; k++) r[k] = a + iclip(i - 2 + k, 0, N - 1) * N;
             const float *r0 = r[0], *r1 = r[1], *r2 = r[2], *r3 = r[3], *r4 = r[4], *r5 = r[5];
             for (int j = x; j < e; j++) {
-                float f = t0 + th * j - i;
+                float f = t0 + yx * j - i;
                 SHARP6(f, r0[j], r1[j], r2[j], r3[j], r4[j], r5[j], d[j]);
             }
         }
     }
     for (int y = 0; y < N; y++) {
         const float *s = b + y * N;
-        float t0 = dx - th * (y - c) - zm * c, g = 1 + zm, *d = o + y * N;
+        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * N;
         for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + N + i] = s[N - 1];
         memcpy(pad + P, s, N * sizeof(float));
         for (int x = 0, e; x < N; x = e) {
@@ -309,7 +309,8 @@ static void refine(const float *m, const float *c, const float *var, float *pose
     memcpy(vs[0], var, sizeof vs[0]);
     for (int l = 1, n = N; l < 3; l++, n /= 2)
         half(ms[l - 1], ms[l], n, .25f), half(cs[l - 1], cs[l], n, .25f), half(vs[l - 1], vs[l], n, .0625f);
-    double dy = pose[0], dx = pose[1], th = pose[2], zm = pose[3];
+    double at[6];
+    for (int i = 0; i < 6; i++) at[i] = pose[i];
     for (int lev = 2; lev >= 0; lev--) {
         int n = N >> lev;
         float k = (float)(1 << lev), own = lev == 2 ? .0625f : lev == 1 ? .25f : 1.0f, mid = (n - 1) * .5f, lim = mid - 1;
@@ -323,7 +324,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
             for (int x = 1; x < n - 1; x++) gx[y * n + x] = .5f * (g[y * n + x + 1] - g[y * n + x - 1]);
         }
         for (int it = 0; it < steps[lev]; it++) {
-            float u[4] = {(float)(dy / k), (float)(dx / k), (float)th, (float)zm};
+            float u[6] = {(float)(at[0] / k), (float)(at[1] / k), (float)at[2], (float)at[3], (float)at[4], (float)at[5]};
             resample(cs[lev], e, n, u);
             for (int i = 0; i < n * n; i++) e[i] -= t[i];
             box(e, z, n, n, 3);
@@ -333,7 +334,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
                 const float *py = gy + y * n, *px = gx + y * n, *pe = e + y * n, *pz = z + y * n, *pv = vs[lev] + y * n;
                 for (int x = 0; x < n; x++) {
                     float X = x - mid, q = pv[x] + own, i = 1 + pz[x] * pz[x] / q;                 /* 9 z^2 / 9 */
-                    float uy = Y + u[0] + u[2] * X + u[3] * Y, ux = X + u[1] - u[2] * Y + u[3] * X;
+                    float uy = Y + u[0] + u[2] * X + u[3] * Y, ux = X + u[1] + u[4] * Y + u[5] * X;
                     float w = (fabsf(uy) <= lim) & (fabsf(ux) <= lim) ? 1.0f / (q * i * i) : 0.0f;
                     float A = py[x], B = px[x], C = A * X - B * Y, D = A * Y + B * X, f = pe[x];
                     a[0] += w * A * A, a[1] += w * A * B, a[2] += w * A * C, a[3] += w * A * D;
@@ -350,12 +351,12 @@ static void refine(const float *m, const float *c, const float *var, float *pose
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < i; j++) H[i][j] = H[j][i];
             solve4(H, b);
-            double p = CLIP(-b[0], -2, 2), q = CLIP(-b[1], -2, 2);
-            dy += k * p, dx += k * q, th += CLIP(-b[2], -.03, .03), zm += CLIP(-b[3], -.03, .03);
-            if (MAX(fabs(p), fabs(q)) < .02 && fabs(b[2]) * n < .04) break;
+            double p = CLIP(-b[0], -2, 2), q = CLIP(-b[1], -2, 2), th = CLIP(-b[2], -.03, .03), zm = CLIP(-b[3], -.03, .03);
+            at[0] += k * p, at[1] += k * q, at[2] += th, at[3] += zm, at[4] -= th, at[5] += zm;
+            if (MAX(fabs(p), fabs(q)) < .02 && MAX(fabs(b[2]), fabs(b[3])) * n < .04) break;
         }
     }
-    pose[0] = (float)dy, pose[1] = (float)dx, pose[2] = (float)th, pose[3] = (float)zm;
+    for (int i = 0; i < 6; i++) pose[i] = (float)at[i];
 }
 
 /* bir izleme adimi. st: vy, vx, kayip, uyum, z; base: hafiza izgarasina gore son konum. Doner: 1 konum bulundu
@@ -391,19 +392,21 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
             fit(m, c, N, y, x, 0, 3, f);
             if (f[1] > best) best = f[1], by = y, bx = x;
         }
-    pose[0] = by, pose[1] = bx, pose[2] = base[2], pose[3] = base[3];
+    memcpy(pose, base, 6 * sizeof(float));
+    pose[0] = by, pose[1] = bx;
     refine(m, c, var, pose);
     double mean = 0;
     for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
     fit(m, c, N, iclip((int)rintf(pose[0]), -MAXS, MAXS), iclip((int)rintf(pose[1]), -MAXS, MAXS), (float)(mean / NN), 1, f);
     st[3] = f[0], st[4] = f[1];
-    int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS && fabsf(pose[2]) < .15f && fabsf(pose[3]) < .15f;
+    int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS;
+    for (int i = 2; i < 6; i++) sane &= fabsf(pose[i]) < .15f;
     if (sane && f[0] >= .45f && f[1] >= 6.0f) {
         st[0] = pose[0] - base[0], st[1] = pose[1] - base[1], st[2] = 0;
         return 1;
     }
     st[2] += 1;
-    memcpy(pose, base, 4 * sizeof(float));
+    memcpy(pose, base, 6 * sizeof(float));
     if (MAX(fabsf(st[0]), fabsf(st[1])) <= 1.5f) { st[0] = st[1] = 0; return 1; }
     if (st[2] <= 2) { pose[0] += st[0], pose[1] += st[1]; return 1; }
     st[0] = st[1] = 0;

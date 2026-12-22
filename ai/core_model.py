@@ -135,7 +135,7 @@ _T = {}
 
 def lut_correction(x, sigma):
     if x.device not in _T:
-        from ai.exam import ROOT
+        from nvg.config import ROOT
         _T[x.device] = torch.from_numpy(C.load_table(ROOT / "models/nvg_tablo.npz").copy()).to(x.device)
     a = box(x, 3)
     b = box(a, 5)

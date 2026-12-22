@@ -19,9 +19,9 @@ def _scene(n=420, seed=5):
     return np.float32(np.maximum(t + 8, 0))
 
 
-def _look(big, y, x, th=0.0, zm=0.0):
+def _look(big, y, x, th=0.0, zm=0.0, sy=0.0, sx=0.0):
     iy, ix = int(np.floor(y)), int(np.floor(x))
-    return track.resample(big[80 + iy:344 + iy, 80 + ix:344 + ix], y - iy, x - ix, th, zm)[12:252, 12:252]
+    return track.resample(big[80 + iy:344 + iy, 80 + ix:344 + ix], *track.pose6(y - iy, x - ix, th, zm, sy, sx))[12:252, 12:252]
 
 
 def _noisy(s, rng, k=K, r=R):
@@ -36,14 +36,24 @@ def test_tracker_is_subpixel_and_sees_roll():
         t = track.Tracker()
         p = t.find(m, c, np.full_like(m, .04))
         assert t.lost == 0
-        assert abs(p[0] + y) < .15 and abs(p[1] + x) < .15 and abs(p[2] + th) < .0015   # kamera saga: icerik sola
+        assert abs(p[0] + y) < .15 and abs(p[1] + x) < .15                              # kamera saga: icerik sola
+        assert abs(p[2] + th) < .0015 and abs(p[4] - th) < .0015 and max(abs(p[3]), abs(p[5])) < .0015
+
+
+def test_tracker_survives_rolling_shutter():
+    """donerken alt satirlar kaymis okunur (15 derece/sn'de kenarda 0.8 piksel): orta yine dogru oturmali"""
+    rng, big = np.random.default_rng(8), _scene()
+    m = C.vst(_look(big, 0, 0), K, R) + np.float32(rng.normal(0, .15, (240, 240)))
+    c = C.vst(_noisy(_look(big, 1.2, 5.6, sx=.0063, sy=-.002), rng), K, R)
+    p = track.Tracker().find(m, c, np.full_like(m, .02))
+    assert abs(p[0] + 1.2) < .2 and abs(p[1] + 5.6) < .2 and abs(p[2]) < .005
 
 
 def test_tracker_does_not_invent_motion_in_flat_dark():
     rng, t = np.random.default_rng(1), track.Tracker()
     m = np.float32(rng.normal(40, .15, (240, 240)))
     for _ in range(8):
-        assert t.find(m, np.float32(rng.normal(40, 1, m.shape)), np.full_like(m, .02)) == (0.0, 0.0, 0.0, 0.0)
+        assert t.find(m, np.float32(rng.normal(40, 1, m.shape)), np.full_like(m, .02)) == track.STILL
 
 
 def test_static_noise_falls_and_moving_view_stays_sharp():
@@ -65,7 +75,7 @@ def test_moving_person_is_not_erased(bg):
     rng = np.random.default_rng(3)
     sd = np.sqrt(K * bg + R * R)
     a, b = C.Core(TABLE), C.Core(TABLE)
-    a.tracker.find = b.tracker.find = lambda *_: (0.0, 0.0, 0.0, 0.0)
+    a.tracker.find = b.tracker.find = lambda *_: track.STILL
     got = []
     for i in range(40):
         n, p = np.float32(bg + rng.normal(0, sd, (240, 240))), np.zeros((240, 240), np.float32)
@@ -80,7 +90,7 @@ def test_moving_person_is_not_erased(bg):
 def test_left_place_does_not_keep_a_ghost():
     rng, (a, b) = np.random.default_rng(4), (C.Core(TABLE), C.Core(TABLE))
     for c in (a, b):
-        c.tracker.find = lambda *_: (0.0, 0.0, 0.0, 0.0)
+        c.tracker.find = lambda *_: track.STILL
     for i in range(70):
         n, p = np.float32(5 + rng.normal(0, R, (240, 240))), np.zeros((240, 240), np.float32)
         if i < 45:
@@ -128,8 +138,9 @@ def test_training_twin_matches_numpy():
                 c.step(_noisy(_look(big, .6 * i, 1.3 * i), rng))
             cur, mem, var, hold, hid = C.vst(_noisy(_look(big, 4, 8), rng), K, R), c.mem.copy(), c.var.copy(), c.hold.copy(), c.hid.copy()
             pose = (.3, -.2, .002, .001)
-            assert np.abs(T.resample(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.resample(cur, *pose)).max() < 2e-3
-            assert np.abs(T.place(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.place(cur, *pose)).max() < 5e-3
+            six = track.pose6(*pose)
+            assert np.abs(T.resample(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.resample(cur, *six)).max() < 2e-3
+            assert np.abs(T.place(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.place(cur, *six)).max() < 5e-3
             assert np.array_equal(T.shift(t(cur), torch.tensor([[3, -5]]), t(mem))[0][0, 0].numpy(), __import__("nvg.pipeline", fromlist=["x"]).shift_fill(cur, 3, -5, mem))
             o, m, v, h, hd = T.step(use, t(cur), t(mem), t(var), t(hold), torch.from_numpy(hid)[None], torch.tensor(2 * R / K).view(1, 1, 1, 1), torch.tensor(1.2).view(1, 1, 1, 1))
             g0 = C.gate(cur, mem, var, 2 * R / K, 1.2)

@@ -1,5 +1,5 @@
 """0.6 sinavi: gercek karanlik kayitlar + gercek gurultu + gercege yakin kafa hareketi (piksel alti salinim, el
-titremesi, donus, yana yatma, yuruyus sarsintisi) ve hareketli hedefler. Bir model yalniz 'temizlik' ile
+titremesi, donus, yana yatma, yuruyus sarsintisi, sensorun satir satir okumasi) ve hareketli hedefler. Bir model yalniz 'temizlik' ile
 secilmez: hareket kapisi kapali bir suzgec en temiz gorunur ama yuruyen insani siler (22 Ara 2026).
 
   python -m ai.exam                       (cekirdek, Pi'deki 294K ile karsilastirmali)
@@ -33,9 +33,10 @@ HOME, ROOT = Path.home() / ".nvg-ai", Path(__file__).resolve().parents[1]
 SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
 QUICK = ("gece", "002", "006", "017")
 DEG = 240 / 43.0
+READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_1.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+KEEP = HOME / "runs/sinav_temel_2.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -70,14 +71,21 @@ def path(t, kind):
     return y, x, th, zm
 
 
+def camera(t, kind):
+    """t anindaki konum; satirlar ~18 ms'de sirayla okundugu icin hizla orantili egilme dahil"""
+    a, b = path(t - READOUT / 2, kind), path(t + READOUT / 2, kind)
+    y, x, th, zm = path(t, kind)
+    return track.pose6(y, x, th, zm, (b[0] - a[0]) / 240, (b[1] - a[1]) / 240)
+
+
 def view(big, pose):
-    y, x, th, zm = pose
+    y, x, *lin = pose
     iy, ix = int(np.floor(y)), int(np.floor(x))
     a = big[348 + iy:612 + iy, 348 + ix:612 + ix]
     if FAST is None:
-        return track.resample(a, y - iy, x - ix, th, zm)[12:252, 12:252]
+        return track.resample(a, y - iy, x - ix, *lin)[12:252, 12:252]
     o = np.empty((264, 264), np.float32)
-    FAST.nvg_resample_wide(np.ascontiguousarray(a, np.float32), o, np.float32([y - iy, x - ix, th, zm]))
+    FAST.nvg_resample_wide(np.ascontiguousarray(a, np.float32), o, np.float32([y - iy, x - ix, *lin]))
     return o[12:252, 12:252].copy()
 
 
@@ -90,9 +98,9 @@ def frames(mean, unit, case, sec=3.8):
     k, q = C.noise(scale=c)
     for i in range(int(sec * fps)):
         t = i / fps
-        blur = sum(view(big, path(t + exp * u, kind)) for u in (.1, .3, .5, .7, .9)) / 5
+        blur = sum(view(big, camera(t + exp * u, kind)) for u in (.1, .3, .5, .7, .9)) / 5
         yield (np.float32(blur + unit[(i * 7) % len(unit)] * np.sqrt(k * np.maximum(blur, 0) + q * q)),
-               view(big, path(t + exp / 2, kind)), c, t)
+               view(big, camera(t + exp / 2, kind)), c, t)
 
 
 # ---- olcut
@@ -107,11 +115,11 @@ def dark_mask(ref):
 
 
 def score(out, ref, m):
-    """ince ayrintida sinyal/gurultu gucu, ekrandaki tonla. Gozun gormeyecegi kucuk kayma, donme ve olcek
-    farki (<~0.5 px) cezalandirilmaz: referansin egimleri de aciklayici olarak girer"""
+    """ince ayrintida sinyal/gurultu gucu, ekrandaki tonla. Gozun gormeyecegi kucuk kayma, donme, egilme ve
+    olcek farki (<~0.5 px) cezalandirilmaz: referansin egimleri de aciklayici olarak girer"""
     o, r = raw.tone(np.float32(out)), raw.tone(np.float32(ref))
     gy, gx = np.gradient(r)
-    A = np.stack([hp(v)[m] for v in (r, gx, gy, gy * _X - gx * _Y, gy * _Y + gx * _X)], 1).astype(np.float64)
+    A = np.stack([hp(v)[m] for v in (r, gx, gy, gy * _X, gy * _Y, gx * _X, gx * _Y)], 1).astype(np.float64)
     b = hp(o)[m].astype(np.float64)
     A, b = A - A.mean(axis=0), b - b.mean()
     k = np.linalg.lstsq(A, b, rcond=None)[0]
@@ -166,7 +174,7 @@ def make(name, still=False):
         from nvg.net import Net
         core, fix = C.Core(table, net and Net(net)), pl.row_fix
     if still:
-        core.tracker.find = lambda mem, cur, var, base: (0.0, 0.0, 0.0, 0.0)
+        core.tracker.find = lambda mem, cur, var, base: track.STILL
     return lambda s, c: core.step(fix(np.float32(s)), *C.noise(scale=c))
 
 
@@ -251,7 +259,7 @@ def run_walker(a):
     k, q = C.noise()
     on, off, got = make(model), make(model), []
     for i in range(54):
-        pose = path(i / 15, 0)
+        pose = camera(i / 15, 0)
         s = view(big, pose)
         sd = np.sqrt(k * np.maximum(s, 0) + q * q)
         p = np.zeros((240, 240), np.float32)

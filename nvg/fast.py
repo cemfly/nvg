@@ -47,9 +47,9 @@ def row_fix(s):
 class FastTracker(track.Tracker):
     def __init__(self):
         super().__init__()
-        self.st, self.pose = np.zeros(5, np.float32), np.zeros(4, np.float32)
+        self.st, self.pose = np.zeros(5, np.float32), np.zeros(6, np.float32)
 
-    def find(self, mem, cur, var, base=(0.0, 0.0, 0.0, 0.0)):
+    def find(self, mem, cur, var, base=track.STILL):
         self.st[:3] = *self.vel, self.lost
         ok = _lib.nvg_track(mem, cur, var, np.float32(base), self.st, self.pose)
         self.vel, self.lost = (float(self.st[0]), float(self.st[1])), int(self.st[2])
@@ -75,9 +75,7 @@ class FastCore(C.Core):
         pose = self.tracker.find(self.mem, cur, self.var, self.base)
         if pose is None:
             return None, None
-        dy, dx, th, zm = pose
-        ny, nx = int(np.rint(dy)), int(np.rint(dx))
-        self.base = (dy - ny - th * nx - zm * ny, dx - nx + th * ny - zm * nx, th, zm)
+        ny, nx, self.base = C.split(pose)
         moved = cur
         if any(abs(v) > 1e-3 for v in self.base):
             moved = new()
@@ -94,7 +92,7 @@ class FastCore(C.Core):
         if max(abs(v) for v in self.base[2:]) > C.TURN_MAX:
             out = new()
             self.lib.nvg_place(self.mem, out, np.float32([-v for v in self.base]))
-            self.mem, self.base = out, (0.0, 0.0, 0.0, 0.0)
+            self.mem, self.base = out, track.STILL
 
     def step(self, s, k=None, r=None):
         k, r = (k, r) if k else C.noise()

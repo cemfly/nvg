@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 FLAGS = ("-O3", "-march=native", "-ffast-math", "-shared", "-fPIC")
@@ -21,17 +22,24 @@ def compiler():
 
 
 def load(name, flags=FLAGS):
-    """nvg/<name>.c -> ctypes kitapligi; kaynak yeniyse yeniden derlenir. Olmazsa istisna"""
+    """nvg/<name>.c -> ctypes kitapligi. Dosya adi kaynagin ozetini tasir: kaynak degisince yeniden derlenir
+    (Pi'nin saati yanlis olsa da), acik olan eski kitaplik ezilmez. Olmazsa istisna"""
     src = Path(__file__).with_name(name + ".c")
-    lib = src.with_suffix(".dll" if sys.platform == "win32" else ".so")
-    if not lib.exists() or lib.stat().st_mtime < src.stat().st_mtime:
-        tmp = lib.with_name(f"{name}.{os.getpid()}{lib.suffix}")       # yarim kalan derleme kullanilmasin
-        win = [f for f in flags if f != "-fPIC"] if sys.platform == "win32" else flags
-        libs = [] if sys.platform == "win32" else ["-lm"]
-        r = subprocess.run([*compiler(), *win, "-o", str(tmp), str(src), *libs], capture_output=True, timeout=180, text=True, errors="replace")
+    win = sys.platform == "win32"
+    ext = ".dll" if win else ".so"
+    lib = src.with_name(f"{name}-{zlib.crc32(src.read_bytes() + ' '.join(flags).encode()):08x}{ext}")
+    if not lib.exists():
+        tmp = src.with_name(f"{name}.{os.getpid()}{ext}")              # yarim kalan derleme kullanilmasin
+        use = [f for f in flags if not (win and f == "-fPIC")]
+        r = subprocess.run([*compiler(), *use, "-o", str(tmp), str(src), *([] if win else ["-lm"])],
+                           capture_output=True, timeout=180, text=True, errors="replace")
         if r.returncode:
             raise RuntimeError(f"derlenemedi: {r.stderr.strip()[-300:]}")
         os.replace(tmp, lib)
-        for extra in lib.parent.glob(f"{name}.{os.getpid()}.*"):       # Windows derleyicisinin yan dosyalari
-            extra.unlink()
+        for old in [*src.parent.glob(f"{name}-*{ext}"), *src.parent.glob(f"{name}.{os.getpid()}.*")]:
+            if old != lib:
+                try:
+                    old.unlink()
+                except OSError:                                        # baska surec kullaniyor
+                    pass
     return ctypes.CDLL(str(lib))

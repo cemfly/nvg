@@ -23,6 +23,13 @@ HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
 
 
+def split(pose):
+    """konum -> tam piksel (hafiza kayar), kalan (gelen kareye uygulanir)"""
+    dy, dx, yx, yy, xy, xx = pose
+    ny, nx = int(np.rint(dy)), int(np.rint(dx))
+    return ny, nx, (dy - ny - yx * nx - yy * ny, dx - nx - xy * ny - xx * nx, yx, yy, xy, xx)
+
+
 def exposure_scale(us, gain):
     """karenin DN'ini ortak isik birimine ceviren carpan"""
     return REF_US * REF_GAIN / max(us * gain, 1.0)
@@ -107,7 +114,7 @@ class Core:
     def reset(self):
         self.mem = self.var = self.hold = self.hid = None
         self.par = noise()
-        self.base = (0.0, 0.0, 0.0, 0.0)           # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
+        self.base = track.STILL                    # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
         self.sigma = None                          # son goruntunun beklenen gurultusu (VST birimi)
 
     @property
@@ -117,7 +124,7 @@ class Core:
     def _start(self, cur):
         self.mem, self.var, self.hold = cur, np.ones_like(cur), np.zeros_like(cur)
         self.hid = np.zeros((HID,) + cur.shape, np.float32)
-        self.base = (0.0, 0.0, 0.0, 0.0)
+        self.base = track.STILL
 
     def _convert(self, k, r):
         """pozlama/kazanc degisti: hafizayi yeni gurultu birimine cevir"""
@@ -132,11 +139,8 @@ class Core:
         pose = self.tracker.find(self.mem, cur, self.var, self.base)
         if pose is None:
             return None, None
-        dy, dx, th, zm = pose
-        ny, nx = int(np.rint(dy)), int(np.rint(dx))
-        fy, fx = dy - ny - th * nx - zm * ny, dx - nx + th * ny - zm * nx
-        self.base = (fy, fx, th, zm)
-        moved = track.place(cur, fy, fx, th, zm) if any(abs(v) > 1e-3 for v in self.base) else cur
+        ny, nx, self.base = split(pose)
+        moved = track.place(cur, *self.base) if any(abs(v) > 1e-3 for v in self.base) else cur
         fresh = np.zeros(cur.shape, bool)
         if ny or nx:
             fresh = shift_fill(np.zeros_like(cur), ny, nx, np.ones_like(cur)) > 0
@@ -148,11 +152,9 @@ class Core:
 
     def _regrid(self):
         """hafiza izgarasi kameraya gore fazla dondu/olceklendi: bir kez yeniden ornekle"""
-        fy, fx, th, zm = self.base
-        if max(abs(th), abs(zm)) > TURN_MAX:
-            back = (-fy, -fx, -th, -zm)
-            self.mem = track.place(self.mem, *back)
-            self.base = (0.0, 0.0, 0.0, 0.0)
+        if max(abs(v) for v in self.base[2:]) > TURN_MAX:
+            self.mem = track.place(self.mem, *(-v for v in self.base))
+            self.base = track.STILL
 
     def step(self, s, k=None, r=None):
         k, r = (k, r) if k else noise()

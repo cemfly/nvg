@@ -48,6 +48,7 @@ def test_resample_shift_fresh():
     a, b = np.random.default_rng(2).normal(0, 3, (2, 240, 240)).astype(np.float32)
     for p in ((.3, -.45, 0, 0), (-3.7, 12.2, .02, -.01), (55.1, -48.9, -.05, .03), (0, 0, .004, 0)):
         o = fast.new()
+        p = track.pose6(*p, .004, -.007)
         fast._lib.nvg_resample(a, o, np.float32(p))
         _near(o, track.resample(a, *p), 4e-3, share=1e-4)
     for dy, dx in ((0, 0), (3, -5), (-7, 2), (60, 60), (-60, 0)):
@@ -136,6 +137,7 @@ def test_place_is_sharp_and_does_not_ring():
     a[100:140, 100:140] = 450                              # parlak pencere
     for p in ((.5, -.5, 0, 0), (.21, .4, .0035, -.003), (-3.2, 2.7, -.03, .01)):
         o = fast.new()
+        p = track.pose6(*p, 0, .005)
         fast._lib.nvg_place(a, o, np.float32(p))
         _near(o, track.place(a, *p), 1.5e-2, share=1e-4)
         assert o.min() > a[a < 100].min() - .3 * 390                    # kubik/lanczos tasmasi sinirli
@@ -149,5 +151,6 @@ def test_wide_resample():
     a = np.random.default_rng(8).normal(0, 3, (264, 264)).astype(np.float32)
     for p in ((.4, .7, .03, -.01), (.2, .9, 0, 0)):
         o = np.empty_like(a)
+        p = track.pose6(*p)
         fast._lib.nvg_resample_wide(a, o, np.float32(p))
         _near(o, track.resample(a, *p), 5e-3, share=1e-4)

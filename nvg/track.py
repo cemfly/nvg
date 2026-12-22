@@ -1,7 +1,9 @@
 """Bas hareketi: temiz hafiza ile gurultulu yeni kare arasinda kayma, yana yatma (roll) ve yaklasma.
 
-Konum (dy, dx, th, zm): hafizadaki q noktasi yeni karede q + u(q)'dadir,
-  u_y = dy + th*(x-cx) + zm*(y-cy),   u_x = dx - th*(y-cy) + zm*(x-cx)
+Konum (dy, dx, yx, yy, xy, xx): hafizadaki q noktasi yeni karede q + u(q)'dadir,
+  u_y = dy + yx*(x-cx) + yy*(y-cy),   u_x = dx + xy*(y-cy) + xx*(x-cx)
+Yatma th: yx = th, xy = -th. Yaklasma zm: yy = xx = zm. Yalniz bu dordu olculur. Sensorun satir satir okumasindan
+gelen egilmeyi de serbestce olcmek denendi: karanlikta olcumu titretip %8 zarar verdi (22 Ara 2026).
 Iki adim: (1) ceyrek cozunurlukte butun kaymalar denenir, en iyileri ve onceki hizin gosterdigi yer tam
 karede puanlanir; (2) kazanan, kabadan inceye Gauss-Newton ile piksel altina indirilir. Hareketli nesneler
 dayanikli agirlikla disarida kalir. Girdiler VST biriminde: karenin gurultusu 1.
@@ -14,6 +16,7 @@ from nvg.pipeline import _half, big_blur, box_blur
 LEVELS = (2, 1, 0)                 # 60, 120, 240 piksel
 STEPS = (4, 3, 3)
 MAX_SHIFT = 60
+STILL = (0.0,) * 6
 Z_MIN = 6.0                        # eslesmenin gurultuden ayrilma derecesi (std): altinda hareket olculemez
 FIT_MIN = 0.45                     # dogru hizada ~1, yanlista ~0
 _C = {}
@@ -44,39 +47,44 @@ def _soft(v, a, b):
     return np.clip(v, lo - t, hi + t)
 
 
-def place(a, dy, dx, th=0.0, zm=0.0):
+def pose6(dy, dx, th=0.0, zm=0.0, sy=0.0, sx=0.0):
+    """kayma, yatma, yaklasma, okuma egilmesi -> genel konum"""
+    return dy, dx, th, zm + sy, sx - th, zm
+
+
+def place(a, dy, dx, yx=0.0, yy=0.0, xy=0.0, xx=0.0):
     """resample'in keskin (6 noktali) surumu, VST birimindeki kare icin: hafizaya giren kare bununla oturtulur.
     22 Ara 2026: 4 noktali kubik, ince ayrintinin %21'ini siliyordu; bu %11"""
     h, w = a.shape
     y, x = np.arange(h, dtype=np.float32)[:, None], np.arange(w, dtype=np.float32)[None]
     cy, cx = (h - 1) / 2, (w - 1) / 2
-    ty = y + dy + th * (x - cx) + zm * (y - cy)
+    ty = y + dy + yx * (x - cx) + yy * (y - cy)
     iy = np.floor(ty).astype(np.intp)
     p = [a[np.clip(iy - 2 + k, 0, h - 1), np.arange(w)[None]] for k in range(6)]
     b = _soft(sum(g * q for g, q in zip(sharp6(ty - iy), p)), p[2], p[3])
-    tx = x + dx - th * (y - cy) + zm * (x - cx)
+    tx = x + dx + xy * (y - cy) + xx * (x - cx)
     ix = np.floor(tx).astype(np.intp)
     p = [b[np.arange(h)[:, None], np.clip(ix - 2 + k, 0, w - 1)] for k in range(6)]
     return np.float32(_soft(sum(g * q for g, q in zip(sharp6(tx - ix), p)), p[2], p[3]))
 
 
-def resample(a, dy, dx, th=0.0, zm=0.0):
+def resample(a, dy, dx, yx=0.0, yy=0.0, xy=0.0, xx=0.0):
     """a(q + u(q)): yeni kareyi hafizanin izgarasina oturtur. Iki gecisli kubik; disarisi kenar tekrari"""
     h, w = a.shape
     y, x = np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32)
     cy, cx = (h - 1) / 2, (w - 1) / 2
-    if th == 0 and zm == 0:                              # yalniz oteleme: satir/sutun basina ayni agirlik
+    if yx == yy == xy == xx == 0:                              # yalniz oteleme: satir/sutun basina ayni agirlik
         iy, ix = int(np.floor(dy)), int(np.floor(dx))
         wy, wx = cubic(dy - iy), cubic(dx - ix)
         rows = [np.clip(np.arange(h) + iy - 1 + k, 0, h - 1) for k in range(4)]
         b = sum(wy[k] * a[rows[k]] for k in range(4))
         cols = [np.clip(np.arange(w) + ix - 1 + k, 0, w - 1) for k in range(4)]
         return np.float32(sum(wx[k] * b[:, cols[k]] for k in range(4)))
-    ty = y[:, None] + dy + th * (x - cx)[None] + zm * (y - cy)[:, None]
+    ty = y[:, None] + dy + yx * (x - cx)[None] + yy * (y - cy)[:, None]
     iy = np.floor(ty).astype(np.intp)
     wy, xi = cubic(ty - iy), np.arange(w)[None]
     b = sum(wy[k] * a[np.clip(iy - 1 + k, 0, h - 1), xi] for k in range(4))
-    tx = x[None] + dx - th * (y - cy)[:, None] + zm * (x - cx)[None]
+    tx = x[None] + dx + xy * (y - cy)[:, None] + xx * (x - cx)[None]
     ix = np.floor(tx).astype(np.intp)
     wx, yi = cubic(tx - ix), np.arange(h)[:, None]
     return np.float32(sum(wx[k] * b[yi, np.clip(ix - 1 + k, 0, w - 1)] for k in range(4)))
@@ -128,7 +136,7 @@ def refine(m, c, var, pose):
     ms, cs, vs = [m], [c], [var]
     for _ in range(max(LEVELS)):
         ms.append(_half(ms[-1])), cs.append(_half(cs[-1])), vs.append(_half(vs[-1]) / 4)
-    dy, dx, th, zm = pose
+    dy, dx, *lin = pose
     for lev, steps in zip(LEVELS, STEPS):
         t, q, k = np.float32(ms[lev]), np.float32(cs[lev]), 2.0 ** lev
         n, noise = t.shape[0], vs[lev] + 0.25 ** lev
@@ -139,19 +147,21 @@ def refine(m, c, var, pose):
         A = np.stack([gy, gx, gy * X - gx * Y, gy * Y + gx * X]).reshape(4, -1)
         prior = np.diag(np.float64([0.02, 0.02, 0.02 * n * n / 12, 0.05 * n * n / 12])) * 4  # bilgi yoksa kipirdama
         for _ in range(steps):
-            e = resample(q, dy / k, dx / k, th, zm) - t
+            e = resample(q, dy / k, dx / k, *lin) - t
             z2 = (9 * box_blur(e, 3) ** 2 / noise)
-            uy, ux = Y + dy / k + th * X + zm * Y, X + dx / k - th * Y + zm * X
+            uy, ux = Y + dy / k + lin[0] * X + lin[1] * Y, X + dx / k + lin[2] * Y + lin[3] * X
             lim = (n - 1) / 2 - 1
             ok = (np.abs(uy) <= lim) & (np.abs(ux) <= lim)
             wt = (ok / (noise * (1 + z2 / 9.0) ** 2)).ravel()
             H = (A * wt) @ A.T + prior
             d = -np.linalg.solve(H, (A * wt) @ e.ravel())
             d[:2] = np.clip(d[:2], -2, 2)
-            dy, dx, th, zm = dy + k * d[0], dx + k * d[1], th + np.clip(d[2], -.03, .03), zm + np.clip(d[3], -.03, .03)
-            if np.abs(d[:2]).max() < 0.02 and abs(d[2]) * n < 0.04:
+            dy, dx = dy + k * d[0], dx + k * d[1]
+            th, zm = np.clip(d[2:], -.03, .03)
+            lin = [lin[0] + th, lin[1] + zm, lin[2] - th, lin[3] + zm]
+            if np.abs(d[:2]).max() < 0.02 and np.abs(d[2:]).max() * n < 0.04:
                 break
-    return float(dy), float(dx), float(th), float(zm)
+    return tuple(float(v) for v in (dy, dx, *lin))
 
 
 class Tracker:
@@ -161,16 +171,16 @@ class Tracker:
     def __init__(self):
         self.vel, self.lost, self.score, self.z = (0.0, 0.0), 0, 0.0, 0.0
 
-    def find(self, mem, cur, var, base=(0.0, 0.0, 0.0, 0.0)):
+    def find(self, mem, cur, var, base=STILL):
         m, c = _band(np.float32(mem)), _band(np.float32(cur))
-        by, bx, th, zm = base
+        by, bx, *lin = base
         cand = {(int(round(by + self.vel[0])), int(round(bx + self.vel[1]))), (0, 0), *search(m, c)}
         near = {(y + i, x + j) for y, x in cand for i, j in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
         best = max(near, key=lambda d: fit(m, c, *d, st=3)[1])
-        pose = refine(m, c, var, (float(best[0]), float(best[1]), th, zm))
+        pose = refine(m, c, var, (float(best[0]), float(best[1]), *lin))
         n = tuple(int(np.clip(round(v), -MAX_SHIFT, MAX_SHIFT)) for v in pose[:2])
         self.score, self.z = fit(m, c, *n, noise=float(np.mean(var)), st=1)
-        sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and abs(pose[2]) < .15 and abs(pose[3]) < .15
+        sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and max(abs(v) for v in pose[2:]) < .15
         if sane and self.score >= FIT_MIN and self.z >= Z_MIN:
             self.lost, self.vel = 0, (pose[0] - by, pose[1] - bx)
             return pose
@@ -180,6 +190,6 @@ class Tracker:
             self.vel = (0.0, 0.0)
             return base
         if self.lost <= 2:                               # kisa kayip: kafa bir karede durmaz, ayni hizla surdur
-            return by + self.vel[0], bx + self.vel[1], th, zm
+            return (by + self.vel[0], bx + self.vel[1], *lin)
         self.vel = (0.0, 0.0)
         return None
