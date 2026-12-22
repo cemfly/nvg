@@ -26,6 +26,8 @@ class Sim:
         a = torch.arange(n, device=self.dev, dtype=torch.float32) - (n - 1) / 2
         self.Y, self.X = torch.meshgrid(a, a, indexing="ij")
         self.w = torch.complex(self.X, self.Y)
+        fy, fx = torch.fft.fftfreq(320, device=self.dev)[:, None], torch.fft.rfftfreq(320, device=self.dev)[None]
+        self.freq = torch.sqrt(fy ** 2 + fx ** 2).clamp(min=1 / 320)
 
     def u(self, lo, hi, *s):
         return lo + (hi - lo) * torch.rand(*s, generator=self.g, device=self.dev)
@@ -50,6 +52,11 @@ class Sim:
         for d in ((-1,), (-2,)):
             im = torch.where(self.p(.5, b, 1, 1, 1), im.flip(d), im)
         im = torch.where(self.p(.5, b, 1, 1, 1), im.transpose(-1, -2), im)
+        f = torch.fft.rfft2(self.z(b, 1, 320, 320)) * self.freq ** -self.u(.9, 1.5, b, 1, 1, 1)      # dogal doku: 1/f
+        q = torch.fft.irfft2(f, s=(320, 320))
+        q = (q / q.std((2, 3), keepdim=True) * .22 + .45).clamp(0, 1)
+        w = self.u(.25, 1, b, 1, 1, 1) * self.p(.35, b, 1, 1, 1)
+        im = (1 - w) * im + w * q
         return im ** self.u(.8, 2.5, b, 1, 1, 1)
 
     def camera(self, b):
@@ -152,7 +159,7 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
     hid = torch.zeros(b, N.HID, *cur.shape[-2:], device=cur.device)
     ga, gd = a[:, 0].clone(), d[:, 0].clone()
     v0 = sim.lu(C.MIN_WEIGHT / 2, 1.0, b, 1, 1, 1)                                              # uzun birikmis hafizayla basla
-    warm = sim.p(.75, b, 1, 1, 1)
+    warm = sim.p(.55, b, 1, 1, 1)                                                               # kalani yeni sahne: ani donusten sonra
     mem = torch.where(warm, T.vst(clean[:, 0, None], K, R) + v0.sqrt() * sim.z(*cur.shape), mem)
     var = torch.where(warm, v0, var)
     outs, tgts = [], []
@@ -163,7 +170,7 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
         var = var * (K0 * pos + R0 ** 2) / (K * pos + R ** 2)
         mem = T.vst(lin, K, R)
         u = relpose(ga, gd, a[:, j], d[:, j])
-        err = torch.cat([sim.z(b, 2) * sim.lu(.02, .2, b, 1), sim.z(b, 2) * .0005], 1)
+        err = torch.cat([sim.z(b, 2) * sim.lu(.02, .4, b, 1), sim.z(b, 2) * .0006], 1)
         err[:, :2] += sim.z(b, 2) * 1.2 * sim.p(.02, b, 1)                                      # arada bir yanlis hizalama
         n = (u[:, :2] + err[:, :2]).round()
         gd = gd - ga * torch.complex(n[:, 1], n[:, 0])
