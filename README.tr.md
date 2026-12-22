@@ -1,6 +1,6 @@
 # Kafaya takılan dijital gece görüş
 
-[English](README.md)
+[English](README.md) | [Proje sayfası](https://cemfly.github.io/tr/projects/nvg/)
 
 Raspberry Pi, F1.2 lensli bir kamera ve gözün önünde duran küçük yuvarlak bir ekran. Görüntü güçlendirici tüp yok. Karanlıkta tek kare neredeyse tamamen gürültü; yazılım kareleri kafa dönerken bile üst üste oturtup topluyor ve görülür hale getiriyor. Yazılım, 3D baskı gövde ve ölçümler bu depoda.
 
@@ -30,12 +30,7 @@ Benzetimsiz bir kare, Pi 4'te çalışan 0.5'in ekranından (240×240):
 
 <img src="docs/inceleme/v05_hafiza_pi.jpg" width="240" alt="Pi 4'ün ekranındaki kare">
 
-Bir kare ekrana şu yoldan geliyor:
-
-```mermaid
-flowchart LR
-    A["Kamera<br/>12 bit ham"] --> B["6×6 topla<br/>240×240"] --> C["İzleyici"] --> D["Hafıza"] --> E["Küçük ağ<br/>isteğe bağlı"] --> F["Ton"] --> G["Ekran"]
-```
+Bir kare ekrana şu yoldan geliyor: kamera (12 bit ham) → 6×6 toplama, 240×240 → **izleyici** → **hafıza** → küçük ağ (isteğe bağlı) → **ton** → ekran
 
 - **İzleyici** kafanın ne kadar döndüğünü ölçer (hata çoğu sahnede bir pikselin altında), yeni kareyi eskilerin üstüne oturtur. Kafa dönerken de duran şeyler birikmeye devam eder.
 - **Hafıza** hareket eden yerde eskiyi bırakır, yürüyen insan silinmesin ve arkasında iz kalmasın diye. Görüntüyü "temiz" göstermenin en kolay yolu insanı silmektir; sınav bu yüzden yürüyen kişiyi ayrıca ölçer.

@@ -1,8 +1,8 @@
 # Head-mounted digital night vision
 
-[Türkçe](README.tr.md)
+[Türkçe](README.tr.md) | [Project page](https://cemfly.github.io/en/projects/nvg/)
 
-A Raspberry Pi, a camera with an F1.2 lens, and a small round display in front of the eye. There is no image intensifier tube. In the dark a single frame is mostly noise, so the software lines the frames up as the head moves and adds them together until there is something to see. The code, the 3D-printed body and the measurements are all here.
+A Raspberry Pi, a camera with an F1.2 lens, and a small round display in front of the eye. There is no image intensifier tube. In the dark a single frame is mostly noise, so the software lines the frames up as the head moves and adds them together until there is something to see. The code, the 3D-printable body and the measurements are all here.
 
 <p align="center">
   <img src="docs/gorsel/kafada_on.jpg" width="43%" alt="v4.1 on a head, from the front">
@@ -28,12 +28,7 @@ A frame with nothing simulated, from the display of the Pi 4 running 0.5 (240×2
 
 <img src="docs/inceleme/v05_hafiza_pi.jpg" width="240" alt="A frame from the Pi 4 display">
 
-How a frame gets to the display:
-
-```mermaid
-flowchart LR
-    A["Camera<br/>12-bit raw"] --> B["6×6 binning<br/>240×240"] --> C["Tracker"] --> D["Memory"] --> E["Small network<br/>optional"] --> F["Tone"] --> G["Display"]
-```
+How a frame gets to the display: camera (12-bit raw) → 6×6 binning to 240×240 → **tracker** → **memory** → small network (optional) → **tone** → display
 
 - **Tracker** measures how far the head has turned, in most scenes to better than a pixel, and lines the new frame up with the old ones. Still things keep building up even while the head turns.
 - **Memory** lets go of the past wherever something moves, so a walking person is not erased and doesn't leave a trail. Erasing people is the easiest way to make a picture look clean, which is why the tests score the walking person separately.
