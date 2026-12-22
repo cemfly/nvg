@@ -118,7 +118,8 @@ def test_bright_window_leaves_no_residue():
 
 
 def test_recovers_quickly_after_a_sudden_turn():
-    """donus sirasindaki bulanik kareler hafizada kalip durunca goruntuyu yumusatmasin"""
+    """donus sirasindaki bulanik kareler hafizada kalip durunca goruntuyu yumusatmasin. Olculen (6 tohum): kuralla
+    0.62-0.64, kuralsiz 0.73-0.74; bulanikligi esitlemeyen eski izleyiciyle 0.64-0.88"""
     rng, big = np.random.default_rng(11), _scene(620)
     pos = [0.0] * 20 + [14.0 * i for i in range(1, 9)] + [112.0] * 8
     err = {}
@@ -132,7 +133,7 @@ def test_recovers_quickly_after_a_sudden_turn():
             out = c.step(_noisy(np.maximum(s, 0), r), share=1.0)
         ref = _look(big, c.base[0], 52 + c.base[1])
         err[rule] = float((out - ref)[20:-20, 20:-20].std())
-    assert err[True] < .85 * err[False]
+    assert err[True] < .68 and err[True] < .9 * err[False]
 
 
 def test_single_changed_pixel_is_adopted():

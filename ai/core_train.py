@@ -78,8 +78,7 @@ class Sim:
 
     def light(self, b):
         """(b, t, n, 1) isik orani: yavas kayan parlaklik, satir satir okumada yavas yuruyen yatay bantlar, az da kareden
-        kareye titreme. 22 Ara 2026, gercek kayitlarda olculdu: %1-6, art arda kareler ~0.95 iliskili, bantlar %2-3.
-        Onceki surum bagimsiz %0.8 titreme veriyordu; ag gercek lamba isiginda kapiyi acip gurultu geciriyordu"""
+        kareye titreme. 22 Ara 2026, gercek kayitlarda olculdu: %1-6, art arda kareler ~0.95 iliskili, bantlar %2-3"""
         rho, e = self.u(.8, .99, b), self.z(b, self.t)
         slow = [e[:, 0]]
         for j in range(1, self.t):
