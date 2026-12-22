@@ -21,9 +21,16 @@ def compiler():
     return [cc]
 
 
-def load(name, flags=FLAGS):
+def load(name, flags=FLAGS, omp=False):
     """nvg/<name>.c -> ctypes kitapligi. Dosya adi kaynagin ozetini tasir: kaynak degisince yeniden derlenir
-    (Pi'nin saati yanlis olsa da), acik olan eski kitaplik ezilmez. Olmazsa istisna"""
+    (Pi'nin saati yanlis olsa da), acik olan eski kitaplik ezilmez. Olmazsa istisna.
+    omp: satir dongulerini cekirdeklere bol (OpenMP); derleyicide yoksa tek cekirdekli derlenir"""
+    if omp and sys.platform != "win32":
+        os.environ.setdefault("GOMP_SPINCOUNT", "50000")               # is bitince ~0.2 ms bekle, uyu: ag da cekirdek ister
+        try:
+            return load(name, (*flags, "-fopenmp"))
+        except Exception:
+            pass
     src = Path(__file__).with_name(name + ".c")
     win = sys.platform == "win32"
     ext = ".dll" if win else ".so"

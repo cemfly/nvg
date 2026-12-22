@@ -63,11 +63,16 @@ def main():
         big = np.random.default_rng(1).integers(240, 400, (1520, 2028), dtype=np.uint16)
         total["6x6 toplama"] = ms(lambda: raw.linear_dn(raw.bin6(big)))
     total["satir duzeltme"] = ms(lambda: fast.row_fix(fr[0]))
-    core = fast.FastCore(table)
-    total["cekirdek (izleyici dahil)"] = ms(lambda: core.step(fr[next(it)]))
-    T, d, sg = fast.FastTone(), tone.dither(), np.full((240, 240), .13, np.float32)
-    clean = core.step(fr[0])
-    total["ton"] = ms(lambda: T.index(clean, k, r, sg, d))
+    lib, T, d, sg = fast.load(), fast.FastTone(), tone.dither(), np.full((240, 240), .13, np.float32)
+    for th in (1, 2, 4, 3):                                       # son kalan: asagidaki toplamda kullanilan
+        if lib.nvg_threads(th) != th:
+            print("  OpenMP yok: C yolu tek cekirdek (gcc'nin libgomp'u eksik olabilir)") if th == 2 else None
+            continue
+        core = fast.FastCore(table)
+        a = total["cekirdek (izleyici dahil)"] = ms(lambda: core.step(fr[next(it)]))
+        clean = core.step(fr[0])
+        b = total["ton"] = ms(lambda: T.index(clean, k, r, sg, d))
+        print(f"  C yolu, {th} cekirdek: cekirdek {a[0]:.1f} ms, ton {b[0]:.1f} ms")
     for n, (m, p) in total.items():
         print(f"  {n:28} {m:6.1f} ms   (%95: {p:.1f})")
     base = sum(m for m, _ in total.values())

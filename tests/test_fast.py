@@ -214,6 +214,19 @@ def test_close_bright_person_is_not_taken_for_light():
     assert np.abs(np.median((m / f)[:, 180:], axis=1) - 1).max() < .008
 
 
+def test_result_does_not_depend_on_thread_count():
+    """OpenMP yoksa (PC) sayi hep 1; varsa satirlar bolununce sonuc degismemeli"""
+    lib, rng, big = fast.load(), np.random.default_rng(5), _scene()
+    kare = [_noisy(_look(big, .4 * i, 1.7 * i), rng) for i in range(6)]
+    got = []
+    for n in (1, 4):
+        lib.nvg_threads(n)
+        c = fast.FastCore(TABLE)
+        got.append(np.stack([c.step(s).copy() for s in kare]))
+    lib.nvg_threads(3)
+    _near(got[1], got[0], 2e-2, share=1e-3)
+
+
 def test_despeckle_keeps_distant_lights_and_targets():
     rng = np.random.default_rng(12)
     x, s = np.float32(rng.normal(40, .4, (240, 240))), np.full((240, 240), .4, np.float32)

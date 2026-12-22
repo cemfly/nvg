@@ -12,7 +12,7 @@ _f = np.ctypeslib.ndpointer(np.float32, flags="C_CONTIGUOUS")
 _u = np.ctypeslib.ndpointer(np.uint8, flags="C_CONTIGUOUS")
 _s = np.ctypeslib.ndpointer(np.uint16, flags="C_CONTIGUOUS")
 _F, _I = ctypes.c_float, ctypes.c_int
-SIGS = {"nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, _F, _F], "nvg_convert": [_f, _f, _F, _F, _F, _F],
+SIGS = {"nvg_threads": [_I], "nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, _F, _F], "nvg_convert": [_f, _f, _F, _F, _F, _F],
         "nvg_row_fix": [_f, _f], "nvg_resample": [_f, _f, _f], "nvg_resample_wide": [_f, _f, _f],
         "nvg_place": [_f, _f, _f], "nvg_track": [_f] * 6,
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
@@ -27,10 +27,10 @@ def load():
     """kitaplik; derlenemezse istisna (cagiran numpy cekirdegine doner)"""
     global _lib
     if _lib is None:
-        lib = native.load("core")
+        lib = native.load("core", omp=True)
         for name, args in SIGS.items():
             fn = getattr(lib, name)
-            fn.argtypes, fn.restype = args, _I if name == "nvg_track" else None
+            fn.argtypes, fn.restype = args, _I if name in ("nvg_track", "nvg_threads") else None
         _lib = lib
     return _lib
 

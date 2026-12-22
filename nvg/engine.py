@@ -28,7 +28,7 @@ class Engine:
         try:
             from nvg import fast
             self.core, self.tone, self.row_fix = fast.FastCore(table), fast.FastTone(cfg.core_detail, cfg.core_floor), fast.row_fix
-            self.kind = "C"
+            self.kind = f"C, {fast.load().nvg_threads(cfg.core_threads)} cekirdek"
         except Exception as e:
             log(f"C cekirdegi yok, numpy ile yavas calisacak: {e}")
             self.core, self.tone, self.row_fix, self.kind = C.Core(table), tone.Tone(cfg.core_detail, cfg.core_floor), row_fix, "numpy"
@@ -50,7 +50,7 @@ class Engine:
     def _use(self, on):
         if not on:
             self.core.net = None
-        elif self.kind == "C":
+        elif self.kind != "numpy":
             self.core.net = self._timed
         else:
             from nvg.net import Net

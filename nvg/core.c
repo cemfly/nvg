@@ -1,7 +1,19 @@
 /* 0.6 cekirdeginin hizli yolu. nvg/core.py ve nvg/track.py'deki numpy islemlerinin aynisi; esitlik
-   tests/test_fast.py'de sinanir. nvg/fast.py derler ve cagirir. Kare 240x240, tek is parcacigi. */
+   tests/test_fast.py'de sinanir. nvg/fast.py derler ve cagirir. Kare 240x240. OpenMP ile derlenirse ROWS isaretli
+   satir donguleri islemci cekirdeklerine bolunur (sonuc ayni); yoksa isaret yok sayilir. */
 #include <math.h>
 #include <string.h>
+#ifdef _OPENMP
+int omp_get_max_threads(void);
+void omp_set_num_threads(int);
+#define SPLIT(...) _Pragma(#__VA_ARGS__)
+#else
+#define SPLIT(...)
+#endif
+#define ROWS SPLIT(omp parallel for schedule(static))
+#define EACH SPLIT(omp parallel for simd schedule(static))                     /* piksel dongusu: diziler cakismaz (yoksa vektorlesmez) */
+#define BIG(n) SPLIT(omp parallel for schedule(static) if (n >= 120))          /* kucuk goruntuye degmez */
+#define BANDS(n) SPLIT(omp parallel for schedule(static, n / 6) if (n >= 120)) /* bir bolge satiri tek parcacikta */
 
 #define N 240
 #define NN (N * N)
@@ -16,21 +28,35 @@ typedef float *restrict out_t;
 
 static int iclip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* satir dongulerini bolusen is parcacigi sayisi. Doner: gecerli sayi (OpenMP yoksa 1) */
+API int nvg_threads(int n)
+{
+#ifdef _OPENMP
+    if (n > 0) omp_set_num_threads(n);
+    return omp_get_max_threads();
+#else
+    (void)n;
+    return 1;
+#endif
+}
+
 /* k x k kutu ortalamasi, kenar tekrarli (k = 3, 5, 7) */
 static void box(const float *a, float *o, int h, int w, int k)
 {
-    static float t[N][N], p[N + 8];
+    static float t[N][N];
     int r = k / 2;
     float q = 1.0f / (k * k);
+    BIG(h)
     for (int y = 0; y < h; y++) {
         const float *s = a + y * w;
-        float *d = t[y];
+        float *d = t[y], p[N + 8];
         for (int i = 0; i < r; i++) p[i] = s[0], p[w + r + i] = s[w - 1];
         memcpy(p + r, s, w * sizeof(float));
         for (int x = 0; x < w; x++) d[x] = p[x] + p[x + 1] + p[x + 2];
         for (int i = 3; i < k; i++)
             for (int x = 0; x < w; x++) d[x] += p[x + i];
     }
+    BIG(h)
     for (int y = 0; y < h; y++) {
         float *d = o + y * w;
         const float *u = t[iclip(y - r, 0, h - 1)], *v = t[iclip(y - r + 1, 0, h - 1)], *z = t[iclip(y - r + 2, 0, h - 1)];
@@ -46,6 +72,7 @@ static void box(const float *a, float *o, int h, int w, int k)
 static void half(const float *a, float *o, int n, float q)
 {
     int m = n / 2;
+    BIG(m)
     for (int y = 0; y < m; y++) {
         const float *u = a + 2 * y * n, *v = u + n;
         for (int x = 0; x < m; x++) o[y * m + x] = q * (u[2 * x] + u[2 * x + 1] + v[2 * x] + v[2 * x + 1]);
@@ -55,16 +82,18 @@ static void half(const float *a, float *o, int n, float q)
 /* kucuk goruntuyu s kat dogrusal buyutur: nvg.pipeline._lerp_up (4) ve nvg.memory.lerp_up8 (8) */
 static void enlarge(const float *a, int m, int s, float *o)
 {
-    static float f[N], row[N];
-    static int i0[N];
+    float f[N];
+    int i0[N];
     int n = m * s;
     for (int x = 0; x < n; x++) {
         float t = CLIP((x + 0.5f) / s - 0.5f, 0.0f, (float)(m - 1));
         i0[x] = MIN((int)t, m - 2);
         f[x] = t - i0[x];
     }
+    ROWS
     for (int y = 0; y < n; y++) {
         const float *u = a + i0[y] * m, *v = u + m;
+        float row[N];
         for (int x = 0; x < m; x++) row[x] = u[x] + f[y] * (v[x] - u[x]);
         for (int x = 0; x < n; x++) o[y * n + x] = row[i0[x]] + f[x] * (row[i0[x] + 1] - row[i0[x]]);
     }
@@ -74,6 +103,7 @@ static void shrink(const float *a, float *o, int s)
 {
     int m = N / s;
     float q = 1.0f / (s * s);
+    ROWS
     for (int y = 0; y < m; y++)
         for (int x = 0; x < m; x++) {
             float t = 0;
@@ -128,24 +158,38 @@ static void sort(float *a, int n)
     }
 }
 
+/* n satir, m sutun: her sutunu kendi icinde siralar (Batcher tek-cift birlestirme agi). Karsilastirmalar satir satir
+   yapildigi icin vektorlesir; tek tek siralamadan ~10 kat hizli */
+static void sort_columns(float *a, int n, int m)
+{
+    for (int p = 1; p < n; p *= 2)
+        for (int k = p; k; k /= 2)
+            for (int j = k % p; j + k < n; j += 2 * k)
+                for (int i = j; i < MIN(j + k, n - k); i++) {
+                    if (i / (2 * p) != (i + k) / (2 * p)) continue;
+                    float *restrict u = a + i * m, *restrict v = a + (i + k) * m;
+                    for (int x = 0; x < m; x++) { float lo = MIN(u[x], v[x]), hi = MAX(u[x], v[x]); u[x] = lo, v[x] = hi; }
+                }
+}
+
 /* nvg.pipeline.row_fix(y, 11, 12) */
 API void nvg_row_fix(in_t s, out_t o)
 {
     enum { B = 12, W = N / B, K = 11 };
-    static float m[N][B], off[N], a[N];
+    float m[N][B], off[N], a[N];
+    ROWS
     for (int y = 0; y < N; y++)
         for (int b = 0; b < B; b++) {
             float t = 0;
             for (int x = 0; x < W; x++) t += s[y * N + b * W + x];
             m[y][b] = t / W;
         }
+    ROWS
     for (int y = 0; y < N; y++) {
-        float d[B], w[K], t = 0;
-        for (int b = 0; b < B; b++) {
-            for (int i = 0; i < K; i++) w[i] = m[iclip(y + i - K / 2, 0, N - 1)][b];
-            sort(w, K);
-            d[b] = m[y][b] - w[K / 2];
-        }
+        float d[B], w[K][B], t = 0;
+        for (int i = 0; i < K; i++) memcpy(w[i], m[iclip(y + i - K / 2, 0, N - 1)], sizeof w[i]);
+        sort_columns(w[0], K, B);
+        for (int b = 0; b < B; b++) d[b] = m[y][b] - w[K / 2][b];
         sort(d, B);
         for (int b = B / 4; b < B - B / 4; b++) t += d[b];
         off[y] = t / (B - 2 * (B / 4));
@@ -169,8 +213,9 @@ API void nvg_row_fix(in_t s, out_t o)
 /* a(q + u(q)), n x n. Taban (floor) degismeyen parcalar halinde: ic donguler vektorlesir */
 static void resample(const float *a, float *o, int n, const float *u)
 {
-    static float b[WIDE * WIDE], pad[WIDE + 2 * MAXS + 16];
+    static float b[WIDE * WIDE];
     float dy = u[0], dx = u[1], yx = u[2], yy = u[3], xy = u[4], xx = u[5], c = (n - 1) * 0.5f;
+    BIG(n)
     for (int y = 0; y < n; y++) {
         float t0 = y + dy + yy * (y - c) - yx * c, *d = b + y * n;
         for (int x = 0, e; x < n; x = e) {
@@ -186,9 +231,10 @@ static void resample(const float *a, float *o, int n, const float *u)
         }
     }
     enum { P = MAXS + 6 };
+    BIG(n)
     for (int y = 0; y < n; y++) {
         const float *s = b + y * n;
-        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * n;
+        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * n, pad[WIDE + 2 * P + 4];
         for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + n + i] = s[n - 1];
         memcpy(pad + P, s, n * sizeof(float));
         for (int x = 0, e; x < n; x = e) {
@@ -221,8 +267,9 @@ static const float S2[7] = {1.0001032f, -.0055976f, -1.6843391f, -.4316305f, 1.6
 API void nvg_place(in_t a, out_t o, in_t u)
 {
     enum { P = 12 };                                /* oturtma kucuk kaymalidir: |kayma| < P - 3 */
-    static float b[NN], pad[N + 2 * P];
+    static float b[NN];
     float dy = u[0], dx = u[1], yx = u[2], yy = u[3], xy = u[4], xx = u[5], c = (N - 1) * .5f;
+    ROWS
     for (int y = 0; y < N; y++) {
         float t0 = y + dy + yy * (y - c) - yx * c, *d = b + y * N;
         for (int x = 0, e; x < N; x = e) {
@@ -237,9 +284,10 @@ API void nvg_place(in_t a, out_t o, in_t u)
             }
         }
     }
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *s = b + y * N;
-        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * N;
+        float t0 = dx + xy * (y - c) - xx * c, g = 1 + xx, *d = o + y * N, pad[N + 2 * P];
         for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + N + i] = s[N - 1];
         memcpy(pad + P, s, N * sizeof(float));
         for (int x = 0, e; x < N; x = e) {
@@ -420,11 +468,12 @@ static void refine(const float *m, const float *c, const float *var, float *pose
         int n = N >> lev;
         float k = (float)(1 << lev), own = lev == 2 ? .0625f : lev == 1 ? .25f : 1.0f, mid = (n - 1) * .5f, lim = mid - 1;
         const float *t = ms[lev], *g = t;
-        float X[N], wr[N];
+        float X[N];
         for (int x = 0; x < n; x++) X[x] = x - mid;
         if (lev == 0) { box(t, s, n, n, 3); g = s; }
         memset(gy, 0, n * n * sizeof(float));
         memset(gx, 0, n * n * sizeof(float));
+        BIG(n)
         for (int y = 0; y < n; y++) {
             if (y > 0 && y < n - 1)
                 for (int x = 0; x < n; x++) gy[y * n + x] = .5f * (g[(y + 1) * n + x] - g[(y - 1) * n + x]);
@@ -433,10 +482,13 @@ static void refine(const float *m, const float *c, const float *var, float *pose
         for (int it = 0; it < steps[lev]; it++) {
             float u[6] = {(float)(at[0] / k), (float)(at[1] / k), (float)at[2], (float)at[3], (float)at[4], (float)at[5]};
             resample(cs[lev], e, n, u);
+            SPLIT(omp parallel for simd schedule(static) if (n >= 120))
             for (int i = 0; i < n * n; i++) e[i] -= t[i];
             box(e, z, n, n, 3);
             double S[BL][14] = {{0}}, d[4];
+            BANDS(n)
             for (int y = 0; y < n; y++) {
+                float wr[N];
                 /* ayri basit donguler: Pi'nin derleyicisi de vektorlestirebilsin */
                 const float *restrict py = gy + y * n, *restrict px = gx + y * n, *restrict pe = e + y * n;
                 const float *restrict pz = z + y * n, *restrict pv = vs[lev] + y * n;
@@ -485,8 +537,9 @@ static void choose(const float *m, const float *c, int gy, int gx, int *at)
     for (int y = -4; y < 5; y += 2)
         for (int x = -4; x < 5; x += 2) better(gy + y, gx + x, &ring, cand[1]);
     half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
+    ROWS
     for (int y = 0; y < D; y++)
-        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, f), z[y][x] = f[1];
+        for (int x = 0; x < D; x++) { float g[2]; fit(m4, c4, 60, y - R, x - R, 0, g); z[y][x] = g[1]; }
     for (int i = 2; i < 5; i++) {
         int py = 0, px = 0;
         for (int y = 0; y < D; y++)
@@ -564,6 +617,7 @@ static void slope(const float *m, float *o)
 {
     static float b[NN], g[NN];
     box(m, b, N, N, 3);
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *u = b + MAX(y - 1, 0) * N, *d = b + MIN(y + 1, N - 1) * N, *c = b + y * N;
         float *q = g + y * N;
@@ -571,6 +625,7 @@ static void slope(const float *m, float *o)
         q[0] = .5f * MAX(fabsf(c[1] - c[0]), fabsf(d[0] - u[0]));
         q[N - 1] = .5f * MAX(fabsf(c[N - 1] - c[N - 2]), fabsf(d[N - 1] - u[N - 1]));
     }
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *u = g + MAX(y - 1, 0) * N, *d = g + MIN(y + 1, N - 1) * N, *c = g + y * N;
         float *q = o + y * N;
@@ -585,6 +640,7 @@ API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float 
     static float sl[NN], z[NN], b[NN], h[120 * 120], hb[120 * 120], t[NN];
     float thr = 3.9f + 1.9f * MIN(1.0f, speed * .5f);
     slope(mem, sl);
+    EACH
     for (int i = 0; i < NN; i++) {
         float a = level * (mem[i] - black), c = tol * sl[i];
         z[i] = (cur[i] - mem[i]) / sqrtf(1 + var[i] + a * a + c * c);
@@ -592,6 +648,7 @@ API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float 
     box(z, b, N, N, 3);
     half(z, h, N, .25f);
     box(h, hb, 120, 120, 3);
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *q = hb + (y / 2) * 120;
         for (int x = 0; x < N; x++) {
@@ -601,6 +658,7 @@ API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float 
         }
     }
     box(t, b, N, N, 3);
+    EACH
     for (int i = 0; i < NN; i++) g[i] = t[i] * MIN(b[i] * 2.25f + MAX(fabsf(z[i]) - 4, 0.0f), 1.0f);
 }
 
@@ -671,28 +729,33 @@ API void nvg_match_light(out_t mem, out_t cur, in_t var, float k, float r, in_t 
 {
     static float lin[NN], new[NN], G[NN];
     float g[LB * LB], f[LB * LB], m[LB * LB], e[LB * LB], s[LB * LB], h = .5f * k, c = r * r, q = 1 / k, a = 2 / k;
+    EACH
     for (int i = 0; i < NN; i++) {
         float t = h * MAX(mem[i], 0.0f), u = h * MAX(cur[i], 0.0f);
         lin[i] = (t * t - c) * q, new[i] = (u * u - c) * q;
     }
-    for (int y = 0; y < LB; y++)
+    ROWS
+    for (int y = 0; y < LB; y++) {
+        float d[64][LB];                                /* 64 ornek x 15 blok: ortancalar birlikte */
         for (int x = 0; x < LB; x++) {
-            float d[64], u = 0, v = 0;
+            float u = 0, v = 0;
             for (int j = 0, n = 0; j < 16; j += 2)
                 for (int i = 0; i < 16; i += 2, n++) {
                     int p = (y * 16 + j) * N + x * 16 + i;
-                    d[n] = new[p] - lin[p], u += lin[p], v += var[p];
+                    d[n][x] = new[p] - lin[p], u += lin[p], v += var[p];
                 }
-            sort(d, 64);
             u /= 64, v /= 64;
-            m[y * LB + x] = u, e[y * LB + x] = .5f * (d[31] + d[32]);
-            s[y * LB + x] = 1.25f / 8 * sqrtf((k * MAX(u, 0.0f) + c) * (1 + v));
+            m[y * LB + x] = u, s[y * LB + x] = 1.25f / 8 * sqrtf((k * MAX(u, 0.0f) + c) * (1 + v));
         }
+        sort_columns(d[0], 64, LB);
+        for (int x = 0; x < LB; x++) e[y * LB + x] = .5f * (d[31][x] + d[32][x]);
+    }
     light_ratio(m, e, s, par, g, f);
     for (int n = 0; n < 2; n++) {
         const float *v = n ? new : lin;
         float *o = n ? cur : mem;
         enlarge(n ? f : g, LB, 16, G);
+        EACH
         for (int i = 0; i < NN; i++) {
             float l = v[i] > 0 ? v[i] * G[i] : v[i];
             o[i] = a * sqrtf(MAX(k * l + c, 0.0f));
@@ -704,14 +767,17 @@ API void nvg_match_light(out_t mem, out_t cur, in_t var, float k, float r, in_t 
 API void nvg_planes(in_t cur, in_t mem, in_t var, in_t g0, in_t hold, in_t hid, float persist, out_t o)
 {
     enum { H = 120, HH = H * H };
-    static float s[900], lm[NN], d[NN], b[NN], p[8][N];
+    static float s[900], lm[NN], d[NN], b[NN];
     shrink(mem, s, 8);
     enlarge(s, 30, 8, lm);
+    EACH
     for (int i = 0; i < NN; i++) d[i] = cur[i] - mem[i];
     box(d, b, N, N, 3);
     float q = 1.0f / persist;
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *c = cur + y * N, *m = mem + y * N, *v = var + y * N, *l = lm + y * N, *z = b + y * N, *g = g0 + y * N, *e = hold + y * N;
+        float p[8][N];
         for (int x = 0; x < N; x++) p[0][x] = CLIP((c[x] - l[x]) * .25f, -8.0f, 8.0f), p[1][x] = CLIP((m[x] - l[x]) * .25f, -8.0f, 8.0f);
         for (int x = 0; x < N; x++) p[2][x] = CLIP(z[x] / sqrtf(v[x] + 1), -8.0f, 8.0f), p[3][x] = sqrtf(v[x]);
         for (int x = 0; x < N; x++) p[4][x] = g[x], p[5][x] = e[x] * q;
@@ -730,7 +796,8 @@ API void nvg_unplanes(in_t a, float dead, float leak, out_t dg, out_t ds, out_t 
     enum { H = 120, HH = H * H };
     float *o[5] = {dg, ds, dr, hid, hid + NN};
     float q = 1.0f / (1 - dead);
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; i++) {
+        ROWS
         for (int y = 0; y < N; y++) {
             const float *u = a + (4 * i + 2 * (y & 1)) * HH + (y / 2) * H, *v = u + HH;
             float *d = o[i] + y * N;
@@ -741,6 +808,7 @@ API void nvg_unplanes(in_t a, float dead, float leak, out_t dg, out_t ds, out_t 
                     d[x] = (d[x] < 0 ? -t : t) + leak * d[x];
                 }
         }
+    }
 }
 
 /* birlestirme + uzamsal temizlik. par: MIN_WEIGHT, PERSIST, PERSIST_G, ADOPT, R_MAX. fresh: yeni acilan yer (0/1).
@@ -751,10 +819,12 @@ API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, 
     static float g[NN], b[NN], x3[NN], x5[NN], x7[NN], mid[NN], tx[NN];
     static int idx[NN];
     float wmin = par[0], per = par[1], pg = par[2], ad = par[3], rmax = par[4];
+    EACH
     for (int i = 0; i < NN; i++) g[i] = CLIP(g0[i] + dg[i], 0.0f, 1.0f);
     box(g, b, N, N, 3);
+    EACH
     for (int i = 0; i < NN; i++) {
-        float h = CLIP(hold[i] + ((b[i] > pg) | (g[i] > .5f) ? 1.0f : -1.0f), 0.0f, per + 1);
+        float h = CLIP(hold[i] + (((b[i] > pg) | (g[i] > .5f)) ? 1.0f : -1.0f), 0.0f, per + 1);
         float a = CLIP(CLIP(h - (per - 1), 0.0f, 1.0f) + ds[i], 0.0f, 1.0f);
         float v = var[i], base = MAX(v / (1 + v), wmin), w = MAX(base, g[i]);
         float s = MAX(a > 0 ? base : base * (1 - g[i]), a * MAX(g[i], ad)), d = cur[i] - mem[i];
@@ -767,14 +837,17 @@ API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, 
         hold[i] = f ? 0.0f : h;
     }
     box(out, x3, N, N, 3), box(x3, x5, N, N, 5), box(x5, x7, N, N, 7);
+    EACH
     for (int i = 0; i < NN; i++) mid[i] = fabsf(x3[i] - x5[i]) / sigma[i];
     box(mid, tx, N, N, 3);
+    EACH
     for (int i = 0; i < NN; i++) {
         float q = 1.0f / sigma[i], h = fabsf(out[i] - x3[i]) * q, l = fabsf(x5[i] - x7[i]) * q;
         int a = (int)MIN(h * 3, 15.0f), m = (int)MIN(mid[i] * 9, 11.0f), c = (int)MIN(l * 12, 7.0f), t = (int)CLIP(tx[i] * 6 - 1, 0.0f, 3.0f);
         idx[i] = ((a * 12 + m) * 8 + c) * 4 + t;
     }
     const float *A = table, *B = table + size, *C = table + 2 * size;
+    EACH
     for (int i = 0; i < NN; i++) {
         float d1 = out[i] - x3[i], d2 = x3[i] - x5[i], d3 = x5[i] - x7[i], q = 1.0f / sigma[i];
         float k = (A[idx[i]] * d1 + B[idx[i]] * d2 + C[idx[i]] * d3) * q;
@@ -788,12 +861,14 @@ API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, 
 API void nvg_despeckle(out_t x, in_t sigma, float limit, float keep)
 {
     static float up[NN], dn[NN], o[NN];                 /* yatay 3'lu en buyuk / en kucuk */
+    ROWS
     for (int y = 0; y < N; y++) {
         const float *a = x + y * N;
         float *u = up + y * N, *d = dn + y * N;
         for (int i = 1; i < N - 1; i++) u[i] = MAX(a[i], MAX(a[i - 1], a[i + 1])), d[i] = MIN(a[i], MIN(a[i - 1], a[i + 1]));
         u[0] = MAX(a[0], a[1]), d[0] = MIN(a[0], a[1]), u[N - 1] = MAX(a[N - 1], a[N - 2]), d[N - 1] = MIN(a[N - 1], a[N - 2]);
     }
+    ROWS
     for (int y = 0; y < N; y++) {
         int p = MAX(y - 1, 0) * N, q = MIN(y + 1, N - 1) * N, r = y * N;
         const float *a = x + r, *s = sigma + r;
@@ -802,7 +877,7 @@ API void nvg_despeckle(out_t x, in_t sigma, float limit, float keep)
             float l = a[MAX(i - 1, 0)], m = a[MIN(i + 1, N - 1)];
             float hi = MAX(MAX(l, m), MAX(up[p + i], up[q + i])), lo = MIN(MIN(l, m), MIN(dn[p + i], dn[q + i]));
             float e = a[i] - hi, f = lo - a[i], lim = limit * s[i];
-            b[i] = (e > 0) & (e < lim) ? hi + keep * e : (f > 0) & (f < lim) ? lo - keep * f : a[i];
+            b[i] = ((e > 0) & (e < lim)) ? hi + keep * e : ((f > 0) & (f < lim)) ? lo - keep * f : a[i];
         }
     }
     memcpy(x, o, sizeof o);
@@ -830,6 +905,7 @@ API void nvg_tone_base(in_t s, float knee, int radius, float eps, out_t L, out_t
     static float t[M * M], m[M * M], a[M * M], b[M * M], ab[M * M], bb[M * M], A[NN];
     static float p[M][M + 32];
     float i0 = 1.0f / knee;
+    EACH
     for (int i = 0; i < NN; i++) L[i] = flog(1 + MAX(s[i], -.6f * knee) * i0);
     shrink(L, q, 4);
     const float *in[4] = {q, t, a, b};
@@ -857,6 +933,7 @@ API void nvg_tone_base(in_t s, float knee, int radius, float eps, out_t L, out_t
     }
     enlarge(ab, M, 4, A);
     enlarge(bb, M, 4, B);
+    EACH
     for (int i = 0; i < NN; i++) B[i] += A[i] * L[i];
 }
 
@@ -865,6 +942,7 @@ API void nvg_tone_apply(in_t s, in_t L, in_t B, in_t sigma, float k, float r, in
 {
     float lo = par[0], scale = bins / (par[1] - par[0]), knee = par[2], gain = par[3], shown = par[4], nom = par[5], sp = par[6];
     float up = par[7] - 1, core = par[8], c = r * r;
+    ROWS
     for (int y = 0; y < N; y++) {
         float base[N], one[N];
         const float *b = B + y * N;
