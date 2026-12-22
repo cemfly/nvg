@@ -506,6 +506,45 @@ API void nvg_fresh(unsigned char *f, int dy, int dx)
         for (int x = 0; x < N; x++) f[y * N + x] = y - dy < 0 || y - dy >= N || x - dx < 0 || x - dx >= N;
 }
 
+/* nvg.core.match_light, mem yerinde. par: en cok oran, anlamlilik, en az isaret. Doner: 1 uygulandi */
+API int nvg_match_light(out_t mem, in_t cur, in_t var, float k, float r, in_t par)
+{
+    enum { B = 15 };
+    static float lin[NN], G[NN];
+    float g[B * B], s[B * B], h = .5f * k, c = r * r, q = 1 / k, a = 2 / k;
+    int any = 0;
+    for (int i = 0; i < NN; i++) { float t = h * MAX(mem[i], 0.0f); lin[i] = (t * t - c) * q; }
+    for (int y = 0; y < B; y++)
+        for (int x = 0; x < B; x++) {
+            float d[64], m = 0, v = 0;
+            for (int j = 0, n = 0; j < 16; j += 2)
+                for (int i = 0; i < 16; i += 2, n++) {
+                    int p = (y * 16 + j) * N + x * 16 + i;
+                    float t = h * MAX(cur[p], 0.0f);
+                    d[n] = (t * t - c) * q - lin[p], m += lin[p], v += var[p];
+                }
+            sort(d, 64);
+            m /= 64, v /= 64;
+            float e = .5f * (d[31] + d[32]), sd = 1.25f / 8 * sqrtf((k * MAX(m, 0.0f) + c) * (1 + v));
+            s[y * B + x] = fabsf(e) > par[1] * sd && m > par[2] ? 1 + e / MAX(m, par[2]) : 1.0f;
+        }
+    for (int y = 0; y < B; y++)
+        for (int x = 0; x < B; x++) {
+            float w[9];
+            for (int j = 0; j < 9; j++) w[j] = s[iclip(y + j / 3 - 1, 0, B - 1) * B + iclip(x + j % 3 - 1, 0, B - 1)];
+            sort(w, 9);
+            g[y * B + x] = CLIP(w[4], 1 - par[0], 1 + par[0]);
+            any |= g[y * B + x] != 1.0f;
+        }
+    if (!any) return 0;
+    enlarge(g, B, 16, G);
+    for (int i = 0; i < NN; i++) {
+        float l = lin[i] > 0 ? lin[i] * G[i] : lin[i];
+        mem[i] = a * sqrtf(MAX(k * l + c, 0.0f));
+    }
+    return 1;
+}
+
 /* agin girdisi: nvg.net.planes + unshuffle -> (32, 120, 120) */
 API void nvg_planes(in_t cur, in_t mem, in_t var, in_t g0, in_t hold, in_t hid, float persist, out_t o)
 {

@@ -20,6 +20,7 @@ SLOPE, LEVEL = 0.25, 0.0                          # kapi toleransi: hizalama hat
 PERSIST, PERSIST_G, ADOPT = 5, 0.12, 0.35         # kapi bu kadar kare ust uste acik kalirsa hafiza yenilenir
 BLUR_MIN, BLUR_K = 2.0, 2.5                       # hafiza gelen kareden bu kadar piksel bulaniksa guveni dusurulur
 TURN_MAX = 0.004                                  # hafiza bundan fazla donuk/olcekli kalirsa yeniden ornenir (~0.5 px kenarda)
+LIGHT_MAX, LIGHT_Z, LIGHT_MIN = 0.06, 3.0, 1.0    # isik titremesi: karede en cok bu oran; anlamlilik; en az isaret (DN)
 SPECK, SPECK_KEEP = 5.0, 0.25                     # komsularinin hepsini bundan az (gurultu) asan yalniz piksel benektir
 HID = 2
 LUT_VERSION, LUT_SIZE = 3, 16 * 12 * 8 * 4
@@ -49,6 +50,28 @@ def vst(s, k, r):
 
 def unvst(v, k, r):
     return np.float32(((0.5 * k * np.maximum(v, 0.0)) ** 2 - r * r) / k)
+
+
+def match_light(mem, cur, var, k, r):
+    """isigin titremesi mekanda yumusaktir, nesne keskin kenarli ve yereldir. 16x16 bloklarda ortanca farktan bulunan
+    oran (3x3 blok ortancasi, en cok %6) hafizaya uygulanir: hafiza isigi izler, kapi bosuna acilmaz, nesne saklanmaz.
+    22 Ara 2026, gercek kayitlarda bosuna acilan kapi %40-65 azaldi."""
+    lin = unvst(mem, k, r)
+    q = lambda a: a[::2, ::2].reshape(15, 8, 15, 8).transpose(0, 2, 1, 3).reshape(15, 15, 64)      # noqa: E731
+    m, d = q(lin).mean(axis=2), np.median(q(unvst(cur, k, r) - lin), axis=2)
+    sd = 1.25 / 8 * np.sqrt((k * np.maximum(m, 0) + r * r) * (1 + q(var).mean(axis=2)))
+    g = np.where((np.abs(d) > LIGHT_Z * sd) & (m > LIGHT_MIN), 1 + d / np.maximum(m, LIGHT_MIN), 1.0)
+    p = np.pad(g, 1, mode="edge")
+    g = np.median(np.stack([p[1 + a:16 + a, 1 + b:16 + b] for a in (-1, 0, 1) for b in (-1, 0, 1)]), axis=0)
+    g = np.float32(np.clip(g, 1 - LIGHT_MAX, 1 + LIGHT_MAX))
+    if (g == 1).all():
+        return mem
+    x = np.clip((np.arange(240, dtype=np.float32) + .5) / 16 - .5, 0, 14)
+    i = np.minimum(x.astype(np.intp), 13)
+    f = (x - i).astype(np.float32)
+    g = g[i] + f[:, None] * (g[i + 1] - g[i])
+    g = g[:, i] + f * (g[:, i + 1] - g[:, i])
+    return vst(np.where(lin > 0, lin * g, lin), k, r)
 
 
 def slope(m):
@@ -194,6 +217,7 @@ class Core:
             moved, self.blur = cur, self.speed * share
         else:
             self._match_blur(share)
+            self.mem = match_light(self.mem, moved, self.var, k, r)
         g0 = gate(moved, self.mem, self.var, 2 * r / k, self.speed)
         dg = ds = dr = 0.0
         if self.net is not None:

@@ -101,6 +101,20 @@ def test_gate_planes_fuse():
     _near(out, f, 2e-3, share=1e-3)                        # tablo hucre sinirinda yuvarlama
 
 
+def test_light_flicker_is_followed_but_objects_are_not_absorbed():
+    rng, lin, var = np.random.default_rng(1), np.ascontiguousarray(_look(_scene(), 0, 0)) * 5 + 30, np.full((240, 240), .02, np.float32)
+    mem = np.ascontiguousarray(C.vst(lin, K, R))
+    for gain in (1.0, 1.04, np.linspace(.96, 1.05, 240)[:, None]):
+        x = C.vst(np.float32(lin * gain + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R)
+        x[100:130, 60:72] += 8                              # yuruyen insan
+        a, b = C.match_light(mem, x, var, K, R), mem.copy()
+        fast._lib.nvg_match_light(b, x, var, K, R, np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN]))
+        _near(b, a, 2e-3)
+        left = C.unvst(b, K, R) / (lin * gain)              # telafiden sonra kalan oran: 1 olmali
+        assert np.abs(np.median(left, axis=1) - 1).max() < .025
+        assert abs(np.median(left[100:130, 60:72]) - 1) < .025          # nesnenin altindaki zemin nesneye boyanmaz
+
+
 def test_despeckle_keeps_distant_lights_and_targets():
     rng = np.random.default_rng(12)
     x, s = np.float32(rng.normal(40, .4, (240, 240))), np.full((240, 240), .4, np.float32)

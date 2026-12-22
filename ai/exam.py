@@ -32,11 +32,12 @@ for _k in filter(None, os.environ.get("NVG_CORE", "").split(",")):   # ayar tara
 HOME, ROOT = Path.home() / ".nvg-ai", Path(__file__).resolve().parents[1]
 SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
 QUICK = ("gece", "002", "006", "017")
+REPLAY = ("002", "003", "005", "006", "017", "018", "019", "k8", "k32", "k128")
 DEG = 240 / 43.0
 READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "ani": ("glance", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_4.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+KEEP = HOME / "runs/sinav_temel_5.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -296,6 +297,29 @@ def to_onnx(p):
     return q
 
 
+def run_replay(a):
+    """gercek kayit, gercek kare sirasi, benzetim yok (kamera sabit). Son kareler / uzun ortalama puani ve ekran titremesi"""
+    name, models = a
+    f = HOME / "ham" / ("011" if name[0] == "k" else name) / (f"{name}.npz" if name[0] == "k" else "gece66.npz")
+    load = lambda p: np.stack([raw.planes_to_sums(x) for x in np.load(p)["planes"]]).astype(np.float32) / 36 - raw.DARK    # noqa: E731
+    x = load(f)
+    ref = x.mean(axis=0)
+    if name[0] == "k":                                               # ayni sahnenin aydinlik, temiz cekimi
+        r = load(f.with_name("ref.npz")).mean(axis=0)
+        ref = np.float32(r * np.median(ref) / np.median(r))
+    out = {}
+    for m in models:
+        step, s, z = make(m), [], []
+        for i, v in enumerate(x):
+            o = step(v, 1.0)
+            if i >= 45:
+                z.append(np.log1p(np.maximum(o, 0) / 2))
+                if i % 10 == 5:
+                    s.append(score(o, ref, MASK))
+        out[m] = [float(np.median(s)), float(np.diff(np.stack(z), axis=0)[:, MASK].std()) * 100]
+    return "replay", name, None, out
+
+
 def main():
     args = sys.argv[1:]
     quick = "--quick" in args
@@ -303,26 +327,32 @@ def main():
     models = [BASE, "cekirdek", *[to_onnx(n) for n in nets]]
     sc = QUICK if quick else SCENES
     unit = scene("017")[1]
-    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}}
+    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}, "replay": {}}
     kept = json.loads(KEEP.read_text(encoding="utf-8")) if KEEP.exists() else {}
     run = models if not kept else models[1:]
     jobs = [(run_clean, (s, c, run)) for s in (sc if kept else SCENES) for c in CASES]
     jobs += [(run_targets, (m, bg, unit)) for m in run for bg in (3, 30, 100)]
     jobs += [(run_walker, (s, m, g)) for m in run for s, g in (("006", 1), ("018", 1), ("018", 5))]
+    jobs += [(run_replay, (s, run)) for s in REPLAY]
     with ProcessPoolExecutor(min(16, max(2, (os.cpu_count() or 4) - 6))) as ex:
         for f in [ex.submit(*j) for j in jobs]:
             kind, a, b, v = f.result()
-            res[kind].setdefault(a, {})[b] = v
+            if kind == "replay":
+                res[kind][a] = v
+            else:
+                res[kind].setdefault(a, {})[b] = v
     if not kept:
         kept = {"clean": {s: {c: v[BASE] for c, v in d.items()} for s, d in res["clean"].items()},
-                "target": {str(b): v for b, v in res["target"][BASE].items()}, "walker": {s: d[BASE] for s, d in res["walker"].items()}}
+                "target": {str(b): v for b, v in res["target"][BASE].items()}, "walker": {s: d[BASE] for s, d in res["walker"].items()},
+                "replay": {s: d[BASE] for s, d in res["replay"].items()}}
         KEEP.write_text(json.dumps(kept), encoding="utf-8")
     for s in sc:
         for c in CASES:
             res["clean"][s][c][BASE] = kept["clean"][s][c]
     res["target"][BASE] = {int(b): v for b, v in kept["target"].items()}
-    for s, v in kept["walker"].items():
-        res["walker"][s][BASE] = v
+    for k in ("walker", "replay"):
+        for s, v in kept[k].items():
+            res[k][s][BASE] = v
     report(res, models, sc)
     if "--json" in args:
         Path(args[args.index("--json") + 1]).write_text(json.dumps(res), encoding="utf-8")
@@ -348,6 +378,10 @@ def report(res, models, sc):
             print(f"{short[m]:24} {bg:>3} DN  " + "  ".join("%.2f|%.2f" % tuple(r[f"yuruyen {v}"]) for v in (.5, 1, 2)) + "     " +
                   "|".join(f"{x:.2f}" for x in r["duran 1 sn"]) + "   " + "|".join(f"{x:.2f}" for x in r["hayalet 1 sn"]) + (f"   leke {r['leke']:.3f} DN" if bg == 3 else ""))
     print("\ngercek sahnede yuruyen insan (izleyici acik, 2.5 gurultu): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['walker'][s][m]:.2f}" for s in res["walker"]) for m in models))
+    print("\ngercek kayit oynatma (benzetim yok, kamera sabit): puan / ekran titremesi (log %)")
+    print(" " * 24 + "".join(f"{s:>12}" for s in REPLAY))
+    for m in models:
+        print(f"{short[m]:24}" + "".join("%7.0f/%-4.1f" % tuple(res["replay"][s][m]) for s in REPLAY))
 
 
 if __name__ == "__main__":

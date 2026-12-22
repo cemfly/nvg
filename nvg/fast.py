@@ -18,7 +18,8 @@ SIGS = {"nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, _F, _F], "nvg_convert
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
         "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _f], "nvg_planes": [_f] * 6 + [_F, _f],
         "nvg_unplanes": [_f, _F, _F] + [_f] * 4, "nvg_fuse": [_f] * 8 + [_u, _f, _I, _f, _f, _f],
-        "nvg_despeckle": [_f, _f, _F, _F], "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
+        "nvg_despeckle": [_f, _f, _F, _F], "nvg_match_light": [_f, _f, _f, _F, _F, _f],
+        "nvg_tone_base": [_f, _F, _I, _F] + [_f] * 4, "nvg_tone_apply": [_f] * 4 + [_F, _F, _f, _I, _f, _f, _s]}
 _lib = None
 
 
@@ -29,7 +30,7 @@ def load():
         lib = native.load("core")
         for name, args in SIGS.items():
             fn = getattr(lib, name)
-            fn.argtypes, fn.restype = args, _I if name == "nvg_track" else None
+            fn.argtypes, fn.restype = args, _I if name in ("nvg_track", "nvg_match_light") else None
         _lib = lib
     return _lib
 
@@ -64,6 +65,7 @@ class FastCore(C.Core):
         self.lib = load()
         super().__init__(table, net)
         self.tracker = FastTracker()
+        self.light = np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN])
         self.par5 = np.float32([C.MIN_WEIGHT, C.PERSIST, C.PERSIST_G, C.ADOPT, C.R_MAX])
         self.g0, self.zero = new(), np.zeros((240, 240), np.float32)
         self.inp = new(1, 32, 120, 120)
@@ -109,6 +111,7 @@ class FastCore(C.Core):
             self.blur = self.speed * share
         else:
             self._match_blur(share)
+            self.lib.nvg_match_light(self.mem, moved, self.var, k, r, self.light)
         self.lib.nvg_gate(moved, self.mem, self.var, 2 * r / k, self.speed, C.LEVEL, C.SLOPE, self.g0)
         dg = ds = dr = self.zero
         if self.net is not None:
