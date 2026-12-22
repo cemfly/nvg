@@ -122,7 +122,7 @@ def main(argv=None):
             now = engine if engine is not None and src.raw_on else proc
             if now is engine:
                 try:
-                    idx = engine.process(y, md.get("ExposureTime"), md.get("AnalogueGain"), dt)
+                    idx = engine.process(y, md.get("ExposureTime"), md.get("AnalogueGain"), dt, md.get("FrameDuration"))
                 except Exception as e:                       # goruntu durmasin: klasik modlar surdurur
                     log(f"0.6 cekirdegi durdu, klasik modlar: {e!r}")
                     engine, src.linear, now = None, False, proc

@@ -18,6 +18,7 @@ STILL_FOR, STILL_MAX = 2.0, 20.0   # uzun pozlama: kafa bu kadar sn, bu hizin (p
                                    # bugunku karanlikta 1.2, ceyrek isikta 1.6, 1/16'da 3 kat; yavas donuste (28 px/sn) 0.93
 REST = 30.0                        # yavaslayan ag bu kadar saniye dinlendirilir, sonra yeniden denenir
 WATCH = 20                         # yavaslik karari icin en az kare
+SPARE, MARGIN = 4.0, 3.0           # kare suresinden ham toplamaya kalan pay; agi geri almak icin fazladan bosluk (ms)
 
 
 class Engine:
@@ -39,7 +40,7 @@ class Engine:
         self.motion = Motion(cfg)
         self.lit, self.still = False, 0.0                          # still: kafanin durdugu sure (sn)
         self.core_ms = self.net_ms = 0.0
-        self._net_frames, self._rest_until = 0, None
+        self._net_frames, self._rest_until, self._cost = 0, None, 0.0
         self._use(net is not None)
 
     # ---- ag: calisiyor / dinleniyor / yok
@@ -66,16 +67,19 @@ class Engine:
         self._net_frames += 1
         return y
 
-    def _guard(self):
-        """her karede: ag yavasladiysa dinlendir, dinlendiyse yeniden dene"""
+    def _guard(self, frame_us=None):
+        """her karede: ag kare kacirtiyorsa dinlendir. Dinlenme bitince ya da kare suresi uzayip (karanlik) ag yine
+        sigar olunca geri al. frame_us: sensorun bu karedeki suresi; bilinmiyorsa core_ms gecerli"""
         if self.net is None:
             return
+        budget = min(self.cfg.core_ms, frame_us / 1000 - SPARE) if frame_us else self.cfg.core_ms
         if self.core.net is not None:
-            if self._net_frames >= WATCH and (self.net_ms > self.cfg.core_net_ms or self.core_ms > self.cfg.core_ms):
-                self.log(f"ag yavas ({self.net_ms:.0f} ms, kare {self.core_ms:.0f} ms): {REST:.0f} sn agsiz")
-                self._rest_until = self.clock() + REST
+            slow = self.net_ms > self.cfg.core_net_ms                   # isindi ya da baska is var: gercekten dinlensin
+            if self._net_frames >= WATCH and (slow or self.core_ms > budget):
+                self.log(f"ag yavas ({self.net_ms:.0f} ms, kare {self.core_ms:.0f} ms, butce {budget:.0f}): en cok {REST:.0f} sn agsiz")
+                self._rest_until, self._cost = self.clock() + REST, float("inf") if slow else self.core_ms + MARGIN
                 self._use(False)
-        elif self._rest_until is not None and self.clock() >= self._rest_until:
+        elif self._rest_until is not None and (self.clock() >= self._rest_until or frame_us and self._cost <= budget):
             self._rest_until = None
             self._use(True)
 
@@ -90,8 +94,8 @@ class Engine:
         return self.cfg.core_long_ms * self.cfg.min_fps > 1000 and not self.lit and self.still >= STILL_FOR
 
     # ---- kare
-    def process(self, dn, us, gain, dt=1 / 15):
-        """dn: siyahin ustundeki DN (float32); us, gain: karenin pozlamasi ve analog kazanci"""
+    def process(self, dn, us, gain, dt=1 / 15, frame_us=None):
+        """dn: siyahin ustundeki DN (float32); us, gain: karenin pozlamasi ve analog kazanci; frame_us: kare suresi"""
         t = self.clock()
         us, gain = us or C.REF_US, gain or C.REF_GAIN
         scale = C.exposure_scale(us, gain)
@@ -100,7 +104,7 @@ class Engine:
             s = self.row_fix(np.float32(s))
         s, par = np.float32(s * scale), C.noise(gain, scale)
         share = min(1.0, us / 1e6 / max(dt, 1e-3))                # pozlamanin kare suresindeki payi: bulaniklik icin
-        self._guard()
+        self._guard(frame_us)
         try:
             clean = self.core.step(s, *par, share)
         except Exception as e:

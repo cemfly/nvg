@@ -15,6 +15,26 @@ def test_config_env_override_and_set():
     assert cfg.max_gain == 12.0 and cfg.record_sec == 5.0
 
 
+def test_frame_rate_is_one_number_and_fast_rates_are_opt_in():
+    """22 Ara 2026: varsayilan uc yerde uc ayri sayiydi (sinif 20, load() 40, test 30) ve hicbiri Pi'de olculmemisti.
+    Artik tek yerde: 20. 30 ve 40 yalniz istenince"""
+    from nvg.camera import exposure_table, frame_limits
+    on = ["--set", "raw=1", "--set", "core=1"]
+    for args in ([], on):
+        cfg = Config.load(args, env={})
+        assert (cfg.fps, cfg.spi_hz, cfg.motion_ms) == (Config.fps, Config.spi_hz, Config.motion_ms) == (20, 40_000_000, 33)
+        assert frame_limits(cfg) == (50000, 66666)
+    assert Config.load(on, env={"NVG_FPS": "30"}).fps == 30 and Config.load(on + ["--set=fps=40"], env={}).motion_ms == 25
+    for bad in ("fps=50", "fps=0", "min_fps=21", "min_fps=0"):
+        with pytest.raises(SystemExit):
+            Config.load(on + ["--set", bad], env={})
+    for fps, slow in ((15, 15), (20, 15), (24, 10), (30, 15), (40, 15), (40, 40)):
+        t = exposure_table(Config(fps=fps, min_fps=slow))
+        assert np.all(np.diff(t["shutter"]) > 0) and len(t["shutter"]) == len(t["gain"])      # libcamera artan sira ister
+        assert t["shutter"][-1] == 1_000_000 // slow and t["gain"][-1] == Config.max_analog
+    assert exposure_table(Config()) == {"shutter": [100, 10000, 30000, 50000, 66666], "gain": [1.0, 2.0, 4.0, 16.0, 22.26]}
+
+
 def test_config_rejects_bad_values():
     with pytest.raises(SystemExit):
         Config.load(["--set", "rotate=45"], env={})

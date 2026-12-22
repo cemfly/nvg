@@ -8,23 +8,28 @@ from nvg import raw as rawmod
 W = H = 240
 
 
+def frame_limits(cfg):
+    """kare suresi araligi (us): aydinlikta fps, karanlikta min_fps"""
+    return (1_000_000 // cfg.fps, 1_000_000 // cfg.min_fps)
+
+
+def exposure_table(cfg):
+    """AE basamaklari: 1/fps pozlama ve 16x analog kazanca kadar hazir tabloyla ayni; o tavana gelince once pozlama
+    1/min_fps'e uzar (kare hizi duser), sonra analog kazanc sensor sinirina. Pozlama basamaklari hep artar."""
+    fast, slow = frame_limits(cfg)
+    shutter, gain = [100, 10000, min(30000, fast * 3 // 4), fast], [1.0, 2.0, 4.0, 16.0]
+    if slow > fast:
+        return {"shutter": shutter + [slow], "gain": gain + [cfg.max_analog]}
+    return {"shutter": shutter, "gain": gain[:3] + [cfg.max_analog]}
+
+
 def make_tuning(cfg):
-    """AE tablosu: 1/fps pozlama ve 16x analog kazanca kadar hazir tabloyla ayni; o tavana
-    gelince once pozlama 1/min_fps'e uzar (kare hizi duser), sonra analog kazanc sensor sinirina."""
     from picamera2 import Picamera2
     t = Picamera2.load_tuning_file("imx477.json")
     agc = Picamera2.find_tuning_algo(t, "rpi.agc")
     for ch in agc.get("channels", [agc]):
-        ch["exposure_modes"]["normal"] = {
-            "shutter": [100, 10000, 30000, 1_000_000 // cfg.fps, 1_000_000 // cfg.min_fps],
-            "gain": [1.0, 2.0, 4.0, 16.0, cfg.max_analog],
-        }
+        ch["exposure_modes"]["normal"] = exposure_table(cfg)
     return t
-
-
-def frame_limits(cfg):
-    """kare suresi araligi (us): aydinlikta fps, karanlikta min_fps"""
-    return (1_000_000 // cfg.fps, 1_000_000 // cfg.min_fps)
 
 
 def square_crop(cam, log=print, timeout=2.0):

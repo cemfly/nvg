@@ -66,6 +66,21 @@ def test_broken_net_is_dropped_and_picture_continues():
     assert calls[0] == 5 and e.mode == "core" and any("bellek" in s for s in logs) and idx.shape == (240, 240)
 
 
+def test_net_never_costs_frames():
+    """butce ayardan degil sensorun o anki kare suresinden: aydinlikta (50 ms) sigmayan ag birakilir, karanlikta (66 ms)
+    30 sn beklemeden geri gelir. Bilinmeyen sure eski davranis (core_ms)"""
+    e = G.Engine(_cfg(), lambda msg: None, _net)
+    e._net_frames, e.core_ms = G.WATCH, 55
+    for us in (None, 0, 66666):
+        e._guard(us)
+        assert e.mode == "net"
+    e._guard(50000)
+    assert e.mode == "core"
+    for us, want in ((50000, "core"), (None, "core"), (66666, "net")):
+        e._guard(us)
+        assert e.mode == want
+
+
 def test_slow_net_rests_then_returns():
     now, slow = [0.0], [0.1]
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent      # proje kok dizini (models/ burada)
+MAX_FPS = 40                                       # IMX477, 12 bit, tam aci. Ustu gorusu 28 dereceye daraltir: 1:1 bozulur
 
 
 @dataclass
@@ -25,7 +26,8 @@ class Config:
     color: str = "green"           # "green" (P43 benzeri) ya da "white"
     gamma: float = 0.8
     # kamera / pozlama
-    fps: int = 20                  # aydinlikta kare hizi (pozlama en fazla 1/fps)
+    fps: int = 20                  # aydinlikta kare hizi (pozlama en fazla 1/fps). 30 ve 40 deneysel, Pi'de olculmedi:
+                                   # 40 icin SPI'nin de yetismesi gerekir (spi_hz, once tools/pi_06.ps1 -Adim spi)
     min_fps: int = 15              # karanlikta pozlama 1/min_fps'e uzar
     max_analog: float = 22.26      # IMX477 analog kazanc siniri
     raw: bool = False              # sensorun 12 bit ham verisi (nvg/raw.py); olmazsa ISP karesine doner
@@ -36,7 +38,7 @@ class Config:
     align: bool = True             # bas hareketinde ortalamalari faz korelasyonuyla yeni kareye hizala
     align_max: int = 60            # bundan buyuk kayma guvenilmez sayilir (hizalanmaz)
     motion: bool = True            # bas donerken kisa pozlama (yalniz ham veride) ve YZ'siz hizli mod
-    motion_ms: int = 33            # hareketliyken en uzun pozlama; bulanikligi yariya indirir
+    motion_ms: int = 33            # hareketliyken en uzun pozlama; bulanikligi yariya indirir. En cok 1/fps
     motion_on: float = 60.0        # px/sn (~11 derece/sn) ustu hareketli
     motion_off: float = 25.0       # px/sn altinda motion_hold sn kalinca duragan
     motion_hold: float = 0.3
@@ -118,6 +120,9 @@ class Config:
             if k not in names:
                 raise SystemExit(f"bilinmeyen ayar: {k}")
             setattr(cfg, k, _convert(v, names[k].type))
+        if not 0 < cfg.min_fps <= cfg.fps <= MAX_FPS:
+            raise SystemExit(f"0 < min_fps <= fps <= {MAX_FPS} olmali, verilen: min_fps={cfg.min_fps} fps={cfg.fps}")
+        cfg.motion_ms = min(cfg.motion_ms, 1000 // cfg.fps)
         if cfg.rotate not in (0, 90, 180, 270):
             raise SystemExit(f"rotate 0/90/180/270 olmali, verilen: {cfg.rotate}")
         cfg.brightness = min(1.0, max(0.05, cfg.brightness))
