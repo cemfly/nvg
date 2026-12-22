@@ -190,6 +190,9 @@ def test_training_twin_matches_numpy():
             assert np.abs(T.place(t(cur), torch.tensor([pose]))[0, 0].numpy() - track.place(cur, *six)).max() < 5e-3
             assert np.array_equal(T.shift(t(cur), torch.tensor([[3, -5]]), t(mem))[0][0, 0].numpy(), __import__("nvg.pipeline", fromlist=["x"]).shift_fill(cur, 3, -5, mem))
             o, m, v, h, hd = T.step(use, t(cur), t(mem), t(var), t(hold), torch.from_numpy(hid)[None], torch.tensor(2 * R / K).view(1, 1, 1, 1), torch.tensor(1.2).view(1, 1, 1, 1))
+            m0 = C.match_light(mem, C.vst(C.unvst(cur, K, R) * np.linspace(.97, 1.02, 240)[:, None], K, R), var, K, R)
+            m1 = T.match_light(t(mem), t(C.vst(C.unvst(cur, K, R) * np.linspace(.97, 1.02, 240)[:, None], K, R)), t(var), *(torch.tensor(v).view(1, 1, 1, 1) for v in (K, R)))
+            assert np.abs(m1[0, 0].numpy() - m0).max() < 2e-3 and np.abs(m0 - mem).max() > .05
             g0 = C.gate(cur, mem, var, 2 * R / K, 1.2)
             dg, ds, dr, h2 = c.net(cur, mem, var, g0, hold, hid) if use is not None else (0., 0., 0., hid)
             f, nv, m2, v2, hold2 = C.fuse(cur, mem, var, hold, g0, dg, ds)

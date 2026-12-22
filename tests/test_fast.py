@@ -115,6 +115,37 @@ def test_light_flicker_is_followed_but_objects_are_not_absorbed():
         assert abs(np.median(left[100:130, 60:72]) - 1) < .025          # nesnenin altindaki zemin nesneye boyanmaz
 
 
+def _light(mem, x, var):
+    b = mem.copy()
+    fast._lib.nvg_match_light(b, x, var, K, R, np.float32([C.LIGHT_MAX, C.LIGHT_Z, C.LIGHT_MIN]))
+    _near(b, C.match_light(mem, x, var, K, R), 2e-3)
+    return b
+
+
+def test_small_light_drift_is_followed_without_inventing_bands():
+    """lambanin %1'lik kaymasi tek blokta gurultuye gomulu, butun karede degil. Kayma yokken goruntu oynamamali"""
+    rng, var = np.random.default_rng(2), np.full((240, 240), .02, np.float32)
+    lin = np.ascontiguousarray(_look(_scene(), 0, 0)) + 20
+    mem = np.ascontiguousarray(C.vst(lin, K, R))
+    band = 1 + .02 * np.sin(np.arange(240) / 25)[:, None]
+    for gain, most in ((1.005, .001), (.985, .001), (band, .009)):      # bantta kalan: kenardaki yarim blok
+        x = C.vst(np.float32(lin * gain + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R)
+        left = (C.unvst(_light(mem, x, var), K, R) / (lin * gain)).mean(axis=1)
+        assert np.abs(left - 1).max() < most
+    moved = [_light(mem, C.vst(np.float32(lin + rng.normal(0, 1, lin.shape) * np.sqrt(K * lin + R * R)), K, R), var) - mem for _ in range(8)]
+    assert np.sqrt(np.mean(np.square(moved))) < .015         # gurultu biriminde; hafizanin kendi gurultusu ~0.12
+
+
+def test_close_bright_person_is_not_taken_for_light():
+    rng, var = np.random.default_rng(3), np.full((240, 240), .02, np.float32)
+    lin = np.ascontiguousarray(_look(_scene(), 0, 0)) + 20
+    mem, s = np.ascontiguousarray(C.vst(lin, K, R)), lin.copy()
+    s[30:, 60:160] = lin[30:, 60:160] * 3 + 10               # karenin %36'si
+    x = C.vst(np.float32(s + rng.normal(0, 1, lin.shape) * np.sqrt(K * s + R * R)), K, R)
+    left = C.unvst(_light(mem, x, var), K, R) / lin
+    assert np.abs(np.median(left[:, 180:], axis=1) - 1).max() < .008
+
+
 def test_despeckle_keeps_distant_lights_and_targets():
     rng = np.random.default_rng(12)
     x, s = np.float32(rng.normal(40, .4, (240, 240))), np.full((240, 240), .4, np.float32)

@@ -76,6 +76,21 @@ class Sim:
         zm = torch.cumsum(self.z(b, 1) * .0015 * self.p(.5, b, 1), 1) * (tt + 1)
         return torch.complex(1 + zm.clamp(-.08, .08), th), d, vel
 
+    def light(self, b):
+        """(b, t, n, 1) isik orani: yavas kayan parlaklik, satir satir okumada yavas yuruyen yatay bantlar, az da kareden
+        kareye titreme. 22 Ara 2026, gercek kayitlarda olculdu: %1-6, art arda kareler ~0.95 iliskili, bantlar %2-3.
+        Onceki surum bagimsiz %0.8 titreme veriyordu; ag gercek lamba isiginda kapiyi acip gurultu geciriyordu"""
+        rho, e = self.u(.8, .99, b), self.z(b, self.t)
+        slow = [e[:, 0]]
+        for j in range(1, self.t):
+            slow.append(rho * slow[-1] + (1 - rho ** 2).sqrt() * e[:, j])
+        slow = torch.stack(slow, 1) * self.lu(.002, .06, b, 1) * self.p(.5, b, 1)
+        fast = self.z(b, self.t) * self.lu(.001, .01, b, 1) * self.p(.3, b, 1)
+        tt = torch.arange(self.t, device=self.dev, dtype=torch.float32)[None]
+        ph = self.u(0, 1, b, 1) + self.lu(.005, .3, b, 1) * torch.where(self.p(.5, b, 1), 1., -1.) * tt
+        band = torch.sin(2 * math.pi * (self.lu(.3, 3, b, 1, 1) / 240 * self.Y[:, 0] + ph[..., None])) * self.lu(.003, .04, b, 1, 1) * self.p(.35, b, 1, 1)
+        return (1 + (slow + fast)[..., None] + band).clamp(.6, 1.5)[..., None]
+
     def batch(self, b):
         n, t = self.n, self.t
         kind = self.u(0, 1, b)
@@ -114,7 +129,7 @@ class Sim:
         con = self.lu(.8, 8, b, J) * torch.where(self.p(.65, b, J), 1., -1.) * self.p(.6, b, J)
         dc = torch.complex(self.u(-n / 2, n / 2, b), self.u(-n / 2, n / 2, b))
         dv, dr, has = torch.complex(self.z(b), self.z(b)) * 2.5, self.u(4, 26, b), self.p(.3, b)
-        flick = torch.where(self.p(.3, b, 1), 1 + .008 * self.z(b, t), torch.ones(b, t, device=self.dev))
+        light = self.light(b)
         fpn, rowamp = self.z(b, n, n) * self.u(0, .08, b, 1, 1), self.u(0, .07, b, 1, 1)
         real, level = self.p(.5, b), self.u(.93, 1.1, b, 1, 1)                     # gurultu modeli birebir tutmayabilir
         N0, hN, wN = self.noise.shape
@@ -133,7 +148,7 @@ class Sim:
             cx, cy = obj[:, :, j].real[..., None, None], obj[:, :, j].imag[..., None, None]
             cov = (ww[..., None, None] / 2 + .5 - (self.X - cx).abs()).clamp(0, 1) * (hh[..., None, None] / 2 + .5 - (self.Y - cy).abs()).clamp(0, 1)
             sd = torch.sqrt(k[:, j, None, None] * s + r[:, j, None, None] ** 2)
-            s = (s + sd * (con[..., None, None] * cov).sum(1)).clamp(0, 4000) * flick[:, j, None, None]
+            s = (s + sd * (con[..., None, None] * cov).sum(1)).clamp(0, 4000) * light[:, j]
             u = torch.where(real[:, None, None], nz[:, j], self.z(b, n, n) + rowamp * self.z(b, n, 1) + fpn)
             clean.append(s)
             noisy.append(s + level * (r[:, j, None, None] * u + torch.sqrt(k[:, j, None, None] * s) * self.z(b, n, n)))
@@ -182,6 +197,7 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
         lost = sim.p(.01, b, 1, 1, 1)
         mem, var, hold = torch.where(lost, cur, mem), torch.where(lost, 1.0, var), torch.where(lost, 0.0, hold)
         hid = torch.where(lost, 0.0, hid)
+        mem = T.match_light(mem, cur, var, K, R)
         o, mem, var, hold, hid = T.step(net, cur, mem, var, hold, hid, 2 * R / K, speed[:, j, None, None, None])
         fresh = ~ok | lost
         var, hold = torch.where(fresh, 1.0, var), torch.where(fresh, 0.0, hold)

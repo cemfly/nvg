@@ -30,7 +30,7 @@ def load():
         lib = native.load("core")
         for name, args in SIGS.items():
             fn = getattr(lib, name)
-            fn.argtypes, fn.restype = args, _I if name in ("nvg_track", "nvg_match_light") else None
+            fn.argtypes, fn.restype = args, _I if name == "nvg_track" else None
         _lib = lib
     return _lib
 
