@@ -80,6 +80,32 @@ class Config:
     core_threads: int = 3          # C yolunun kullandigi islemci cekirdegi (Pi 4'te 4 var; biri kameraya ve ekrana kalsin)
     core_net_ms: float = 45.0      # ag adimi ortalamada bundan uzun surerse 30 sn dinlendirilir
     core_ms: float = 62.0          # butun karenin islenmesi bundan uzun surerse de (15 FPS = 66 ms)
+    # v4.1 kumandasi (nvg/controls.py); pin numaralari GPIO, tablo 3d/v41/docs/v41_MALZEME_VE_KABLO.md. Hicbiri gercek donanimda denenmedi
+    crown: bool = False            # doner tac: cevir parlaklik, bas durum, 1 sn IR, 5 sn kapat
+    pin_crown_a: int = 5
+    pin_crown_b: int = 6
+    pin_crown_press: int = 26
+    crown_edges: int = 4           # bir kademedeki kenar: 20 kademe/20 darbe 4, 30 kademe/15 darbe 2 (alinan parcaya bak)
+    crown_reverse: bool = False
+    ir: bool = False               # IR aydinlatici; kameranin IR filtresi takiliyken ise yaramaz
+    pin_ir: int = 12
+    ir_level: float = 1.0
+    ir_ohm: int = 22               # LED'in seri direnci: 22'nin altinda sure ve guc sinirlanir
+    battery: bool = False          # MAX17048 olcum karti
+    i2c_bus: int = 1
+    battery_low: float = 20.0      # % altinda uyarir
+    battery_off: float = 7.0       # % altinda ya da battery_off_v'de 30 sn sonra guvenli kapanir
+    battery_off_v: float = 3.3     # yuk altinda; koruma kartinin kestigi yerin ustunde kalmali, gercek hucreyle ayarla
+    bl_hard: bool = False          # arka isik donanim PWM'iyle (config.txt satiri ister, nvg/pwm.py)
+    # goz (nvg/channel.py) ve olcek (nvg/calib.py)
+    channel: str = "sag"           # "sag": bugunku kamera ve ekran; "sol": ikinci kamera, SPI1, kumandasiz
+    pair: bool = False             # iki goz birlikte: sol, sagin parlakligini ve yazilarini izler
+    camera_num: int = 0
+    spi_bus: int = 0
+    spi_dev: int = 0
+    dx: int = 0                    # goruntu penceresi bu kadar ekran pikseli saga (-49..49)
+    dy: int = 0                    # ve asagi kayar (-6..6); 1 piksel ~10 yay dakikasi. Iki gozu hizalamak icin
+    guide: int = 0                 # >0: ekranda bu kadar piksel arali iki cizgi ve arti (goz merceginin olcegini olcmek icin)
     # yan ozellikler
     osd: bool = True               # ekranin altinda kucuk yazi: mod ve FPS
     osd_scale: int = 2             # yazi boyu: 3x5 piksel harfin kac kati (2 -> 10 piksel)
@@ -102,6 +128,7 @@ class Config:
         raw = {}
         if "NVG_KAYIT" in env:                     # eski crontab satiri (nvg_v02) ile uyum
             raw["record_sec"] = env["NVG_KAYIT"]
+        names = {f.name: f for f in fields(cls)}
         for f in fields(cls):
             key = "NVG_" + f.name.upper()
             if key in env:
@@ -117,8 +144,11 @@ class Config:
                 raw[k.strip()] = v.strip()
             else:
                 raise SystemExit(f"bilinmeyen arguman: {a}  (kullanim: --set ad=deger)")
-        names = {f.name: f for f in fields(cls)}
-        for k, v in raw.items():
+        from nvg.channel import PRESETS
+        side = raw.get("channel", cls.channel)
+        if side not in PRESETS:
+            raise SystemExit(f"channel {' / '.join(PRESETS)} olmali, verilen: {side}")
+        for k, v in {**PRESETS[side], **raw}.items():
             if k not in names:
                 raise SystemExit(f"bilinmeyen ayar: {k}")
             setattr(cfg, k, _convert(v, names[k].type))
@@ -127,7 +157,10 @@ class Config:
         cfg.motion_ms = min(cfg.motion_ms, 1000 // cfg.fps)
         if cfg.rotate not in (0, 90, 180, 270):
             raise SystemExit(f"rotate 0/90/180/270 olmali, verilen: {cfg.rotate}")
-        cfg.brightness = min(1.0, max(0.05, cfg.brightness))
+        if abs(cfg.dx) > 49 or abs(cfg.dy) > 6:
+            raise SystemExit(f"dx -49..49, dy -6..6 olmali (sensorun kenari), verilen: {cfg.dx}, {cfg.dy}")
+        cfg.brightness = min(1.0, max(0.02, cfg.brightness))
+        cfg.ir_level = min(1.0, max(0.05, cfg.ir_level))
         cfg.core_floor = min(0.4, max(0.0, cfg.core_floor))
         return cfg
 

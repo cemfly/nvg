@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from nvg import pipeline as pl
+from nvg.calib import guide
 from nvg.config import Config
 
 MODE_NAMES = {"normal": "normal", "ai": "YZ", "deep": "DERIN KARANLIK", "memory": "HAFIZA"}
@@ -35,6 +36,20 @@ def status_line(fps, cpu, md, proc, raw=False):
     if proc.mode == "ai":
         s += f" | YZ {proc.ai_ms:.0f} ms"
     return s
+
+
+def power_off(writer, src, stop, log, wait=90):
+    """isletim sistemini kapatir; olmadiysa False ve goruntu surer. Yazi, sistem bu programi durdurana kadar ekranda kalir:
+    ekran karardiginda surgu cekilebilir"""
+    from nvg import power
+    from nvg.overlay import page
+    writer.submit(page("KAPANIYOR"))
+    if not power.off(log):
+        return False
+    writer.submit(page("KAPANIYOR", "EKRAN KARARINCA", "SURGUYU CEK"))
+    src.close()
+    stop.wait(wait)
+    return True
 
 
 def main(argv=None):
@@ -63,15 +78,18 @@ def main(argv=None):
 
     from nvg.camera import FrameSource
     from nvg.display import GC9A01, DisplayWriter, no_camera_frame
-    lcd = GC9A01(cfg.spi_hz, cfg.pin_dc, cfg.pin_rst, cfg.pin_bl, cfg.brightness)
+    lcd = GC9A01(cfg.spi_hz, cfg.pin_dc, cfg.pin_rst, cfg.pin_bl, cfg.brightness, cfg.spi_bus, cfg.spi_dev, cfg.crown or cfg.channel != "sag", cfg.bl_hard)
     if cfg.boot_test:
         lcd.fill(0x01E0)                              # sonuk yesil: kablolama testi
         time.sleep(0.5)
     lcd.fill(0x0000)
     writer = DisplayWriter(lcd)
     writer.start()
-    overlay = None
-    if cfg.osd:
+    from nvg import channel, controls
+    shared = channel.Shared(cfg.channel) if cfg.pair else None
+    ctl = controls.build(cfg, lcd, log) if cfg.channel == "sag" else channel.Follower(shared, lcd, cfg) if shared else None
+    say, overlay = None, None
+    if cfg.osd or ctl is not None:
         from nvg.overlay import Overlay, text as osd_text
         overlay = Overlay(scale=cfg.osd_scale, color=cfg.color)
 
@@ -113,6 +131,14 @@ def main(argv=None):
                 raise RuntimeError(f"ekran hatasi: {writer.error}")
             if meter is not None and (meter if tape is None else tape).over():
                 break
+            if ctl is not None:                              # kamera yokken de: tac ve pil hep calisir
+                say = ctl.step()
+                if shared is not None and cfg.channel == "sag":
+                    shared.put(level=ctl.level, say=say)
+                if ctl.off:
+                    if power_off(writer, src, stop, log):
+                        break
+                    ctl.failed()
             t_wait = time.monotonic()
             try:
                 if not src.is_open:
@@ -151,8 +177,10 @@ def main(argv=None):
             if cfg.rotate:
                 idx = np.rot90(idx, cfg.rotate // 90)
             frame = now.lut565[idx]
-            if overlay is not None:
-                overlay.draw(frame, osd_text(now.mode, fps_now))
+            if cfg.guide:
+                guide(frame, cfg.guide)
+            if overlay is not None and (say or cfg.osd):
+                overlay.draw(frame, say or osd_text(now.mode, fps_now))
             writer.submit(frame, n)
             if meter is not None:
                 meter.frame(n, md, (t_wait, src.t_got, src.t_ready, t_done, time.monotonic()), now)
@@ -177,6 +205,9 @@ def main(argv=None):
         if memory is not None:
             memory.core.close()               # NCS2 acik kalirsa sonraki acilista ~12 sn kaybolur
         src.close()
+        for d in (ctl, shared):
+            if d is not None:
+                d.close()
         writer.stop()
         lcd.close()
         if meter is not None:

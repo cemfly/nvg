@@ -9,21 +9,38 @@ import time
 import numpy as np
 
 W = H = 240
+SOFT_MIN = 0.10                # yazilim PWM'i bunun altinda titrer: gerisini renk tablosu karartir
+
+
+def dim_table(ratio):
+    """isigi ratio katina dusuren 65536'lik RGB565 tablosu (panelin gamasi ~2.2 sayilir)"""
+    v, f = np.arange(65536), ratio ** (1 / 2.2)
+    part = lambda shift, top: np.rint((v >> shift & top) * f).astype(int) << shift        # noqa: E731
+    return (part(11, 31) | part(5, 63) | part(0, 31)).astype(">u2")
 
 
 class GC9A01:
-    def __init__(self, spi_hz=40_000_000, pin_dc=25, pin_rst=27, pin_bl=18, brightness=1.0):
+    dim = None                     # dim_table(): yalniz yazilim PWM'inin inemedigi parlakliklarda
+
+    def __init__(self, spi_hz=40_000_000, pin_dc=25, pin_rst=27, pin_bl=18, brightness=1.0, bus=0, dev=0, dimmable=False, hard_pwm=False):
+        """bus, dev: SPI hatti ve secim ucu. dimmable: parlaklik calisirken degisecek. hard_pwm: nvg/pwm.py"""
         import spidev
         from gpiozero import DigitalOutputDevice, PWMOutputDevice
         self.dc = self.rst = self.bl = self.spi = None
         try:
             self.dc = DigitalOutputDevice(pin_dc)
             self.rst = DigitalOutputDevice(pin_rst, initial_value=True)
-            # 1'den kucuk parlaklik: lgpio yazilim PWM'i (deneysel, titreme yapabilir)
-            self.bl = (PWMOutputDevice(pin_bl, frequency=1000, initial_value=0) if brightness < 1.0
-                       else DigitalOutputDevice(pin_bl))
+            if hard_pwm:
+                from nvg.pwm import HardPwm
+                try:
+                    self.bl = HardPwm(pin_bl)
+                except Exception as e:
+                    print(f"donanim PWM'i acilmadi, yazilim PWM'i: {e}", flush=True)
+            if self.bl is None:                  # 1'den kucuk parlaklik: lgpio yazilim PWM'i (deneysel, titreme yapabilir)
+                self.bl = (PWMOutputDevice(pin_bl, frequency=1000, initial_value=0) if brightness < 1.0 or dimmable
+                           else DigitalOutputDevice(pin_bl))
             self.spi = spidev.SpiDev()
-            self.spi.open(0, 0)                  # SPI0, CE0 (pin 24)
+            self.spi.open(bus, dev)              # sag goz: SPI0 CE0 (pin 24)
             self.spi.max_speed_hz = int(spi_hz)
             self.spi.mode = 0
             self._reset()
@@ -99,6 +116,8 @@ class GC9A01:
 
     def frame(self, buf):
         """buf: (240,240) ya da 57600 elemanli '>u2' numpy dizisi (bitisik) ya da bytes"""
+        if self.dim is not None and isinstance(buf, np.ndarray):
+            buf = self.dim[buf]
         self.cmd(0x2C)
         self.dc.on()
         # rotate=90/270 sonrasi dizi Fortran sirali olur; spidev sadece C sirali tampon kabul eder
@@ -108,8 +127,11 @@ class GC9A01:
         self.frame(np.full(W * H, color565, dtype=">u2"))
 
     def set_brightness(self, level):
-        if hasattr(self.bl, "value") and type(self.bl).__name__ == "PWMOutputDevice":
-            self.bl.value = max(0.0, min(1.0, level))
+        level, kind = max(0.0, min(1.0, level)), type(self.bl).__name__
+        if kind in ("PWMOutputDevice", "HardPwm"):
+            duty = level if kind == "HardPwm" or level == 0 else max(level, SOFT_MIN)
+            self.dim = None if duty == level else dim_table(level / duty)
+            self.bl.value = duty
         elif level > 0:
             self.bl.on()
         else:

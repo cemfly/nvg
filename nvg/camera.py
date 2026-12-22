@@ -109,7 +109,7 @@ class FrameSource:
     def _open(self):
         from libcamera import Transform
         from picamera2 import Picamera2
-        cam = Picamera2(tuning=make_tuning(self.cfg))
+        cam = Picamera2(self.cfg.camera_num, tuning=make_tuning(self.cfg))
         try:
             raw = {"size": rawmod.SIZE}                # tam gorus acili 2x2 binning, 12 bit
             if self.raw_on:
@@ -191,7 +191,7 @@ class FrameSource:
             if self.raw_on:
                 try:
                     self.scale = self._scale()
-                    y = rawmod.from_request(req, self.scale, self.linear, self.shift, self._check)
+                    y = rawmod.from_request(req, self.scale, self.linear, self.shift, self._check, (self.cfg.dx, self.cfg.dy))
                     self._check = False
                 except Exception as e:
                     self._raw_off(e)

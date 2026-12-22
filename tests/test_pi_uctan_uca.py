@@ -43,6 +43,39 @@ def test_unplugged_camera_does_not_freeze_the_program(tmp_path):
     assert r.returncode == 0 and "kamera hatasi (1): kare yok" in r.stdout and "=== OLCUM" in r.stdout
 
 
+def test_crown_ir_and_safe_power_off(tmp_path):
+    """saga iki kademe, bir kisa basma, IR ac, sonra 5 sn basip kapat: yazilar, pinler, kapatma komutu, temiz cikis"""
+    bin_, trace = tmp_path / "bin", tmp_path / "iz.txt"
+    bin_.mkdir()
+    (bin_ / "sudo").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {tmp_path}/sudo.txt\n[ "$2" = -l ] || (sleep 1; kill -TERM $PPID) &\nexit 0\n')
+    (bin_ / "sudo").chmod(0o755)
+    r = _run(tmp_path, "--set=crown=1", "--set=ir=1", "--set=brightness=0.5", "--set=measure=30", SAHTE_IZ=str(trace), PATH=f"{bin_}:{os.environ['PATH']}",
+             SAHTE_TAC="1:sag 1.3:sag 1.8:bas:0.2 2.5:bas:1.3 4.5:bas:5.4")
+    assert r.returncode == 0 and "Traceback" not in r.stderr, r.stderr[-800:]
+    assert "kumanda: tac, IR | kapatma izni var" in r.stdout and "isletim sistemi kapaniyor" in r.stdout
+    assert (tmp_path / "sudo.txt").read_text().split("\n")[:2] == ["-n -l /usr/sbin/poweroff", "-n /usr/sbin/poweroff"]
+    assert (tmp_path / "nvg_dur").exists()                        # sarmalayici yeniden baslatmaz
+    pins = [line.split() for line in trace.read_text().splitlines()]
+    assert [float(v) for p, v in pins if p == "18"][:4] == [.5, .49, .7, 1.0] and [v for p, v in pins if p == "12"][:2] == ["1.000", "0.000"]
+    assert [float(v) for p, v in pins if p == "18"][-1] == 0      # cikinca ekran karanlik: surgu cekilebilir
+
+
+def test_two_eyes_run_side_by_side(tmp_path):
+    """sol goz ayri surec: kendi pinleri, sagin parlakligi. Sag kapaninca sol surer"""
+    if not os.path.isdir("/dev/shm"):
+        pytest.skip("/dev/shm yok")
+    a = ["--set=raw=1", "--set=core=1", "--set=core_net=", "--set=preview=0", "--set=pair=1", "--set=brightness=0.5"]
+    go = lambda side, sec, *more, **k: subprocess.Popen([sys.executable, "nvg_v03.py", *a, f"--set=channel={side}", f"--set=measure={sec}", *more], cwd=ROOT,      # noqa: E731
+                                                 env=_env(tmp_path / side, SAHTE_IZ=str(tmp_path / f"{side}.txt"), **k), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (tmp_path / "sag").mkdir(), (tmp_path / "sol").mkdir()
+    left, right = go("sol", 8), go("sag", 4, "--set=crown=1", SAHTE_TAC="2:sol 2.3:sol 2.6:sol")
+    out = [p.communicate(timeout=60)[0] for p in (right, left)]
+    assert right.returncode == left.returncode == 0 and all("=== OLCUM" in o and "Traceback" not in o for o in out), out
+    duty = {s: [float(v) for p, v in (x.split() for x in (tmp_path / f"{s}.txt").read_text().splitlines()) if p == pin] for s, pin in (("sag", "18"), ("sol", "13"))}
+    last = {s: [v for v in d if v][-1] for s, d in duty.items()}
+    assert last["sag"] == last["sol"] == pytest.approx(.168, abs=.001) and duty["sol"][-1] == duty["sag"][-1] == 0
+
+
 @pytest.fixture
 def pi(tmp_path):
     """~/nvg06 = bu depo; crontab, vcgencmd ve journalctl sahte; acilis satirindaki 'eski surum' bir iz dosyasi birakir"""

@@ -51,8 +51,16 @@ def as_bayer(buf):
     return buf
 
 
-def bin6_numpy(raw, shift=0):
-    a = raw[TOP:TOP + BIN * N, LEFT:LEFT + BIN * N] >> shift
+def window(raw, at=(0, 0)):
+    """toplanacak 1440x1440 alan; at: (dx, dy) ekran pikseli kadar saga ve asagi kaymis (dx -49..49, dy -6..6)"""
+    x, y = LEFT + BIN * at[0], TOP + BIN * at[1]
+    if x < 0 or y < 0 or x + BIN * N > SIZE[0] or y + BIN * N > SIZE[1]:
+        raise ValueError(f"pencere sensorden tasiyor: {at}")
+    return raw[y:y + BIN * N, x:x + BIN * N]
+
+
+def bin6_numpy(raw, shift=0, at=(0, 0)):
+    a = window(raw, at) >> shift
     return a.reshape(N, BIN, BIN * N).sum(axis=1, dtype=np.uint32).reshape(N, N, BIN).sum(axis=2, dtype=np.uint32)
 
 
@@ -71,10 +79,10 @@ def load_native(log=print):
     return _native is not None
 
 
-def bin6(raw, shift=0):
+def bin6(raw, shift=0, at=(0, 0)):
     if _native is None:
-        return bin6_numpy(raw, shift)
-    a = raw[TOP:TOP + BIN * N, LEFT:LEFT + BIN * N]
+        return bin6_numpy(raw, shift, at)
+    a = window(raw, at)
     out = np.empty((N, N), np.uint32)
     _native(a.ctypes.data, a.strides[0] // 2, out.ctypes.data, N, shift)
     return out
@@ -143,16 +151,16 @@ def linear_dn(sums):
     return np.float32(sums) * np.float32(1 / BIN ** 2) - np.float32(DARK)
 
 
-def from_request(req, scale=1.0, linear=False, shift=0, check=False):
+def from_request(req, scale=1.0, linear=False, shift=0, check=False, at=(0, 0)):
     """picamera2 istegi -> 240x240 float32: Y esdegeri ya da (linear) ham DN; tampon kopyalanmadan okunur.
-    shift: shift_of(etkin bicim); check: duzey denetimi (kamera acilinca bir kez)"""
+    shift: shift_of(etkin bicim); check: duzey denetimi (kamera acilinca bir kez); at: window()"""
     try:
         from picamera2 import MappedArray
     except ImportError:                        # PC testleri
-        sums = bin6(as_bayer(req.make_array("raw")), shift)
+        sums = bin6(as_bayer(req.make_array("raw")), shift, at)
     else:
         with MappedArray(req, "raw", write=False) as m:
-            sums = bin6(as_bayer(m.array), shift)
+            sums = bin6(as_bayer(m.array), shift, at)
     if check:
         check_level(sums)
     return linear_dn(sums) if linear else to_y(sums, scale)

@@ -35,6 +35,9 @@ class Engine:
             self.core, self.tone, self.row_fix, self.kind = C.Core(table), tone.Tone(cfg.core_detail, cfg.core_floor), row_fix, "numpy"
         from nvg.raw import load_dark
         self.dark = load_dark(cfg.path(cfg.dark_map), cfg.hflip, cfg.vflip, log)
+        if self.dark is not None and (cfg.dx or cfg.dy):
+            from nvg.calib import shift_map
+            self.dark = np.ascontiguousarray(shift_map(self.dark, cfg.dx, cfg.dy))
         self.dither = tone.dither() if cfg.dither else np.zeros((240, 240), np.float32)
         self.lut565, self.lut_rgb = build_luts(1.0, 0.0, 1.0, cfg.color)
         self.motion = Motion(cfg)
