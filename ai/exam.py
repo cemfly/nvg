@@ -38,7 +38,8 @@ DEG = 240 / 43.0
 READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "ani": ("glance", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_6.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+LIGHTS = ("8 kat sonus", "3 kat artis", "lamba yandi", "lamba sondu")
+KEEP = HOME / "runs/sinav_temel_7.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -310,6 +311,47 @@ def run_close(a):
     return "close", name, model, float(u / v)
 
 
+def run_light(a):
+    """ani isik: 30. karede isik degisir (pozlama ayni kalir; otomatik pozlama ~0.5 sn sonra yetisir). Ilk karenin ve 5.
+    karenin puani / hep o isikta olsaydi alacagi puan"""
+    name, kind, models = a
+    mean, unit = scene(name)
+    y, x = np.mgrid[:960, :960].astype(np.float32)
+    pool = 1 + 9 * np.exp(-((y - 440) ** 2 + (x - 560) ** 2) / (2 * 90 ** 2))
+    dim = kind.endswith(("sonus", "sondu"))
+    old = np.float32(np.pad(mean, 360, mode="reflect") * (4 if dim else 1))
+    new = np.float32(np.minimum(old * {"8 kat sonus": 1 / 8, "3 kat artis": 3, "lamba yandi": pool, "lamba sondu": 1 / pool}[kind], 3838))
+    (k, q), out = C.noise(), {}
+    noisy = lambda s, i: np.float32(np.minimum(s + unit[(i * 7) % 120] * np.sqrt(k * np.maximum(s, 0) + q * q), 3838))    # noqa: E731
+    for m in models:
+        f, g, got = make(m), make(m), []
+        for i in range(35):
+            pose = camera(i / 15, 0)
+            ref = view(new, pose)
+            o, z = f(noisy(ref if i >= 30 else view(old, pose), i), 1.0), g(noisy(ref, i), 1.0)
+            if i in (30, 34):
+                got.append(score(o, ref, MASK) / max(score(z, ref, MASK), 1e-6))
+        out[m] = got
+    return "light", kind, name, out
+
+
+def run_track(a):
+    """izleyicinin hafizaya gore kayma hatasi (piksel): ortanca, %95. Kamera hareketi bilindigi icin dogrudan olculur"""
+    name, case = a
+    kind, _ = CASES[case]
+    core = (fast.FastCore if FAST is not None else C.Core)(C.load_table(ROOT / "models/nvg_tablo.npz"))
+    at, slow, prev, err = np.zeros(2), np.zeros(2), None, []
+    for s, _, c, t in frames(*scene(name), case, 3.0):
+        core.step((fast.row_fix if FAST is not None else pl.row_fix)(np.float32(s)), *C.noise(scale=c), .99 if c == 1 else .66)
+        p = np.array(path(t + (.033 if c == 1 else .0165), kind)[:2])
+        if prev is not None:
+            at = at + core.tracker.vel + p - prev
+            err.append(np.hypot(*(at - slow)))
+            slow = slow + .1 * (at - slow)
+        prev = p
+    return "track", case, name, [float(v) for v in np.percentile(err[3:], (50, 95))]
+
+
 def to_onnx(p):
     """egitim ciktisi (.pt) -> yanina ayni adla .onnx"""
     if not str(p).endswith(".pt"):
@@ -351,7 +393,7 @@ def main():
     models = [BASE, "cekirdek", *[to_onnx(n) for n in nets]]
     sc = QUICK if quick else SCENES
     unit = scene("017")[1]
-    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}, "close": {}, "replay": {}}
+    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}, "close": {}, "light": {}, "replay": {}, "track": {}}
     kept = json.loads(KEEP.read_text(encoding="utf-8")) if KEEP.exists() else {}
     run = models if not kept else models[1:]
     jobs = [(run_clean, (s, c, run)) for s in (sc if kept else SCENES) for c in CASES]
@@ -359,6 +401,8 @@ def main():
     jobs += [(run_walker, (s, m, g)) for m in run for s, g in (("006", 1), ("018", 1), ("018", 5))]
     jobs += [(run_close, (s, m)) for m in run for s in ("006", "017", "018")]
     jobs += [(run_replay, (s, run)) for s in REPLAY]
+    jobs += [(run_light, (s, k, run)) for s in ("gece", "006", "007", "017", "018") for k in LIGHTS]
+    jobs += [(run_track, (s, c)) for s in ("gece", "006", "010", "014", "017", "018") for c in ("durus", "15", "yuruyus", "ani", "15/4")]
     with ProcessPoolExecutor(min(16, max(2, (os.cpu_count() or 4) - 6))) as ex:
         for f in [ex.submit(*j) for j in jobs]:
             kind, a, b, v = f.result()
@@ -370,6 +414,7 @@ def main():
         kept = {"clean": {s: {c: v[BASE] for c, v in d.items()} for s, d in res["clean"].items()},
                 "target": {str(b): v for b, v in res["target"][BASE].items()}, "walker": {s: d[BASE] for s, d in res["walker"].items()},
                 "close": {s: d[BASE] for s, d in res["close"].items()},
+                "light": {k: {s: v[BASE] for s, v in d.items()} for k, d in res["light"].items()},
                 "replay": {s: d[BASE] for s, d in res["replay"].items()}}
         KEEP.write_text(json.dumps(kept), encoding="utf-8")
     for s in sc:
@@ -379,6 +424,9 @@ def main():
     for k in ("walker", "close", "replay"):
         for s, v in kept[k].items():
             res[k][s][BASE] = v
+    for k, d in kept["light"].items():
+        for s, v in d.items():
+            res["light"][k][s][BASE] = v
     report(res, models, sc)
     if "--json" in args:
         Path(args[args.index("--json") + 1]).write_text(json.dumps(res), encoding="utf-8")
@@ -407,6 +455,12 @@ def report(res, models, sc):
                   "|".join(f"{x:.2f}" for x in r["duran 1 sn"]) + "   " + "|".join(f"{x:.2f}" for x in r["hayalet 1 sn"]) + (f"   leke {r['leke']:.3f} DN" if bg == 3 else ""))
     print("\ngercek sahnede yuruyen insan (izleyici acik, 2.5 gurultu): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['walker'][s][m]:.2f}" for s in res["walker"]) for m in models))
     print("yakindan biri gecerken arka plan (1 = kimse yokmus gibi): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['close'][s][m]:.2f}" for s in res["close"]) for m in models))
+    print("\nani isik: 1. ve 5. karenin puani, hep o isikta olsaydi alacagina oran")
+    for m in models:
+        print(f"{short[m]:24}" + "".join("  %s %.2f %.2f" % (k, *np.exp(np.mean([np.log(np.maximum(v[m], 1e-3)) for v in res["light"][k].values()], axis=0))) for k in LIGHTS))
+    print("\nizleyicinin hatasi, piksel (ortanca / %95; cekirdek)\n" + " " * 8 + "".join(f"{s:>12}" for s in next(iter(res["track"].values()))))
+    for c, d in res["track"].items():
+        print(f"{c:8}" + "".join("%7.2f/%4.2f" % tuple(v) for v in d.values()))
     print("\ngercek kayit oynatma (benzetim yok, kamera sabit): puan / ekran titremesi (log %)")
     print(" " * 24 + "".join(f"{s:>12}" for s in REPLAY))
     for m in models:
