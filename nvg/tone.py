@@ -69,6 +69,7 @@ class Tone:
         self.detail = detail
         self.mask = small(np.float32(circle_mask())) > 0.99
         self.lo, self.hi, self.node = 0.0, 1.0, None       # egri: [lo, hi] araliginda BINS+1 dugum
+        self.light = 0.0                                   # sahnenin orta parlakligi (DN)
 
     def noise(self, s, k, r, sigma):
         """L biriminde kalan gurultu"""
@@ -89,7 +90,9 @@ class Tone:
         p = np.bincount(i, w, BINS)
         p = (1 - FLOOR) * p / max(p.sum(), 1e-6) + FLOOR * np.bincount(i, None, BINS) / len(x)
         node = np.concatenate([[0.0], np.cumsum(curve(p, cap, step, HIGH - LOW)) * step])
-        med = np.interp(np.median(x), lo + step * np.arange(BINS + 1), node)
+        center = float(np.median(x))
+        self.light = KNEE * float(np.expm1(center))
+        med = np.interp(center, lo + step * np.arange(BINS + 1), node)
         node = node + LOW + min(max(0.0, MID - LOW - med), HIGH - LOW - node[-1])
         if self.node is None:
             self.lo, self.hi, self.node = lo, hi, node

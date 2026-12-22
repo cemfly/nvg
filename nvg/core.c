@@ -6,6 +6,7 @@
 #define N 240
 #define NN (N * N)
 #define MAXS 60
+#define WIDE 264                       /* resample'in en buyuk kenari (sinav sahneleri) */
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define CLIP(x, a, b) MIN(MAX(x, a), b)
@@ -168,7 +169,7 @@ API void nvg_row_fix(in_t s, out_t o)
 /* a(q + u(q)), n x n. Taban (floor) degismeyen parcalar halinde: ic donguler vektorlesir */
 static void resample(const float *a, float *o, int n, const float *u)
 {
-    static float b[NN], pad[N + 2 * MAXS + 16];
+    static float b[WIDE * WIDE], pad[WIDE + 2 * MAXS + 16];
     float dy = u[0], dx = u[1], th = u[2], zm = u[3], c = (n - 1) * 0.5f;
     for (int y = 0; y < n; y++) {
         float t0 = y + dy + zm * (y - c) - th * c, *d = b + y * n;
@@ -204,6 +205,7 @@ static void resample(const float *a, float *o, int n, const float *u)
 }
 
 API void nvg_resample(in_t a, out_t o, in_t pose) { resample(a, o, N, pose); }
+API void nvg_resample_wide(in_t a, out_t o, in_t pose) { resample(a, o, WIDE, pose); }
 
 /* nvg.track.fit: 0 uyum, 1 z */
 static void fit(const float *m, const float *c, int n, int dy, int dx, float noise, int st, float *out)

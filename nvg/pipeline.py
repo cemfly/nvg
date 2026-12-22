@@ -309,6 +309,10 @@ class Processor:
         self.ai_ms = 0.9 * self.ai_ms + 0.1 * dt_ms if self.ai_ms else dt_ms
         return out
 
+    @property
+    def short(self):
+        return self.motion.short
+
     def _stop_worker(self):
         if self.worker is not None:
             self.worker.close()

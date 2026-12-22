@@ -130,7 +130,7 @@ def main(argv=None):
                     y = np.float32(tone(y * src.scale))
             if now is proc:
                 idx = proc.process(y, dt, src.scale)
-            src.set_motion(now.motion.short)
+            src.set_motion(now.short)
             if cfg.rotate:
                 idx = np.rot90(idx, cfg.rotate // 90)
             frame = now.lut565[idx]

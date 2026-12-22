@@ -128,3 +128,11 @@ def test_is_fast_enough():
         t.append(time.perf_counter() - a)
     print(f"C cekirdegi: {np.median(t) * 1e3:.2f} ms/kare")
     assert np.median(t) < .03
+
+
+def test_wide_resample():
+    a = np.random.default_rng(8).normal(0, 3, (264, 264)).astype(np.float32)
+    for p in ((.4, .7, .03, -.01), (.2, .9, 0, 0)):
+        o = np.empty_like(a)
+        fast._lib.nvg_resample_wide(a, o, np.float32(p))
+        _near(o, track.resample(a, *p), 5e-3, share=1e-4)

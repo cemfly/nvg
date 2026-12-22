@@ -12,6 +12,8 @@ from nvg import core as C
 from nvg import tone
 from nvg.pipeline import Motion, build_luts, row_fix
 
+DIM, LIT = 1.2, 1.8                # DN: sahne bundan karanliksa donerken de pozlama kisaltilmaz (22 Ara 2026: 66 ms,
+                                   # karanlikta her hizda 33 ms'den 1.4-3.8 kat iyi; aydinlikta 12 derece/sn ustunde 33 ms iyi)
 REST = 30.0                        # yavaslayan ag bu kadar saniye dinlendirilir, sonra yeniden denenir
 WATCH = 20                         # yavaslik karari icin en az kare
 
@@ -33,6 +35,7 @@ class Engine:
         self.dither = tone.dither() if cfg.dither else np.zeros((240, 240), np.float32)
         self.lut565, self.lut_rgb = build_luts(1.0, 0.0, 1.0, cfg.color)
         self.motion = Motion(cfg)
+        self.lit = False
         self.core_ms = self.net_ms = 0.0
         self._net_frames, self._rest_until = 0, None
         self._use(net is not None)
@@ -74,6 +77,11 @@ class Engine:
             self._rest_until = None
             self._use(True)
 
+    @property
+    def short(self):
+        """kafa donerken kisa pozlama isteniyor mu"""
+        return self.lit and self.motion.short
+
     # ---- kare
     def process(self, dn, us, gain, dt=1 / 15):
         """dn: siyahin ustundeki DN (float32); us, gain: karenin pozlamasi ve analog kazanci"""
@@ -99,6 +107,7 @@ class Engine:
             tr = self.core.tracker
             self.motion.update(None if tr.lost else tr.vel, dt)
         idx = self.tone.index(clean, *par, self.core.sigma, self.dither)
+        self.lit = self.tone.light > (DIM if self.lit else LIT)
         ms = (self.clock() - t) * 1000.0
         self.core_ms = ms if not self.core_ms else self.core_ms + 0.1 * (ms - self.core_ms)
         return idx
@@ -109,7 +118,7 @@ class Engine:
         if self.mode == "net":
             s += f", ag {self.net_ms:.0f} ms"
         s += f" | uyum {tr.score:.2f}" + (f" kayip {tr.lost}" if tr.lost else "") + f" | hiz {self.core.speed:.1f} px/kare"
-        return s + (" | hareket" if self.motion.moving else "")
+        return s + f" | isik {self.tone.light:.1f} DN" + (" | hareket" if self.motion.moving else "")
 
     def close(self):
         pass

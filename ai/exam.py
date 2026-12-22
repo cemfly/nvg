@@ -22,6 +22,11 @@ from nvg import memory as M
 from nvg import pipeline as pl
 from nvg import raw, track
 
+try:
+    from nvg import fast
+    FAST = fast.load()                       # C surumu ayni sonucu ~30 kat hizli verir
+except Exception:
+    FAST = None
 HOME, ROOT = Path.home() / ".nvg-ai", Path(__file__).resolve().parents[1]
 SCENES = ("gece", "017", "018", "002", "005", "006", "007", "010", "014")
 QUICK = ("gece", "002", "006", "017")
@@ -67,7 +72,11 @@ def view(big, pose):
     y, x, th, zm = pose
     iy, ix = int(np.floor(y)), int(np.floor(x))
     a = big[348 + iy:612 + iy, 348 + ix:612 + ix]
-    return track.resample(a, y - iy, x - ix, th, zm)[12:252, 12:252]
+    if FAST is None:
+        return track.resample(a, y - iy, x - ix, th, zm)[12:252, 12:252]
+    o = np.empty((264, 264), np.float32)
+    FAST.nvg_resample_wide(np.ascontiguousarray(a, np.float32), o, np.float32([y - iy, x - ix, th, zm]))
+    return o[12:252, 12:252].copy()
 
 
 def frames(mean, unit, case, sec=3.8):
@@ -149,10 +158,9 @@ def make(name, still=False):
         return late(d)
     net = None if name.startswith("cekirdek") else _session(Path(name))
     table = C.load_table(ROOT / "models/nvg_tablo.npz")
-    try:                                                             # C surumu ayni sonucu ~30 kat hizli verir
-        from nvg import fast
+    if FAST is not None:
         core, fix = fast.FastCore(table, net), fast.row_fix
-    except Exception:
+    else:
         from nvg.net import Net
         core, fix = C.Core(table, net and Net(net)), pl.row_fix
     if still:

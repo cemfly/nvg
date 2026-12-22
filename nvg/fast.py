@@ -13,7 +13,7 @@ _u = np.ctypeslib.ndpointer(np.uint8, flags="C_CONTIGUOUS")
 _s = np.ctypeslib.ndpointer(np.uint16, flags="C_CONTIGUOUS")
 _F, _I = ctypes.c_float, ctypes.c_int
 SIGS = {"nvg_vst": [_f, _f, _F, _F], "nvg_unvst": [_f, _f, _F, _F], "nvg_convert": [_f, _f, _F, _F, _F, _F],
-        "nvg_row_fix": [_f, _f], "nvg_resample": [_f, _f, _f], "nvg_track": [_f] * 6,
+        "nvg_row_fix": [_f, _f], "nvg_resample": [_f, _f, _f], "nvg_resample_wide": [_f, _f, _f], "nvg_track": [_f] * 6,
         "nvg_shift": [_f, _I, _I, ctypes.c_void_p, _F], "nvg_fresh": [_u, _I, _I],
         "nvg_gate": [_f, _f, _f, _F, _F, _F, _F, _f], "nvg_planes": [_f] * 6 + [_F, _f],
         "nvg_unplanes": [_f, _F, _F] + [_f] * 4, "nvg_fuse": [_f] * 8 + [_u, _f, _I, _f, _f, _f],

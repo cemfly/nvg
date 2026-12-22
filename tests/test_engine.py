@@ -87,6 +87,16 @@ def test_slow_net_rests_then_returns():
     assert sum("ag yavas" in s for s in logs) == 1           # her karede yazmaz
 
 
+def test_exposure_is_not_shortened_in_the_dark():
+    """karanlikta 33 ms goruntuyu yariya dusuruyor; yalniz yeterli isikta ve donerken kisalt"""
+    for amp, want in ((.05, False), (1.0, True)):
+        rng, e = np.random.default_rng(5), G.Engine(_cfg(), log=lambda *_: None)
+        for i in range(25):
+            e.process(_dn(rng, 12 * i % 60, amp=amp), None, None, 1 / 15)
+            e.motion.moving, e.motion._since = True, 0.0
+        assert e.short is want and (e.tone.light > 1.5) is want
+
+
 def test_missing_table_means_classic_modes():
     logs = []
     assert G.load(_cfg(core_table="yok.npz"), logs.append) is None and any("klasik" in s for s in logs)
