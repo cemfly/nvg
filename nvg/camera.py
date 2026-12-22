@@ -48,6 +48,7 @@ class FrameSource:
         self.cfg, self.log, self._factory = cfg, log, factory
         self.cam = None
         self.raw_on = cfg.raw
+        self.linear = cfg.core         # 0.6 cekirdegi: ham DN ver, pozlamayi cekirdek hesaba katar
         self.motion = False
         self.scale = 1.0               # son karede uygulanan pozlama telafisi
         self._exp, self._gain = 0, 1.0 # son karenin pozlamasi (us) ve analog kazanci
@@ -153,7 +154,7 @@ class FrameSource:
             if self.raw_on:
                 try:
                     self.scale = self._scale()
-                    y = rawmod.from_request(req, self.scale)
+                    y = rawmod.from_request(req, self.scale, self.linear)
                 except Exception as e:
                     self._raw_off(e)
             if y is None:

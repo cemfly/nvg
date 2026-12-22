@@ -146,7 +146,7 @@ class DisplayWriter(threading.Thread):
         self.error = None
         self.frames = 0
         self._buf = None
-        self._stop = False
+        self._stopping = False
         self._cv = threading.Condition()
 
     def submit(self, buf):
@@ -157,9 +157,9 @@ class DisplayWriter(threading.Thread):
     def run(self):
         while True:
             with self._cv:
-                while self._buf is None and not self._stop:
+                while self._buf is None and not self._stopping:
                     self._cv.wait(0.5)
-                if self._stop:
+                if self._stopping:
                     return
                 buf, self._buf = self._buf, None
             try:
@@ -171,6 +171,6 @@ class DisplayWriter(threading.Thread):
 
     def stop(self, timeout=1.0):
         with self._cv:
-            self._stop = True
+            self._stopping = True
             self._cv.notify()
         self.join(timeout)

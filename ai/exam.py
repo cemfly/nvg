@@ -28,6 +28,7 @@ QUICK = ("gece", "002", "006", "017")
 DEG = 240 / 43.0
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
+KEEP = HOME / "runs/sinav_temel_1.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -273,14 +274,26 @@ def main():
     models = [BASE, "cekirdek", *[to_onnx(n) for n in nets]]
     sc = QUICK if quick else SCENES
     unit = scene("017")[1]
-    jobs = [(run_clean, (s, c, models)) for s in sc for c in CASES]
-    jobs += [(run_targets, (m, bg, unit)) for m in models for bg in (3, 30, 100)]
-    jobs += [(run_walker, (s, m, g)) for m in models for s, g in (("006", 1), ("018", 1), ("018", 5))]
     t, res = time.time(), {"clean": {}, "target": {}, "walker": {}}
+    kept = json.loads(KEEP.read_text(encoding="utf-8")) if KEEP.exists() else {}
+    run = models if not kept else models[1:]
+    jobs = [(run_clean, (s, c, run)) for s in (sc if kept else SCENES) for c in CASES]
+    jobs += [(run_targets, (m, bg, unit)) for m in run for bg in (3, 30, 100)]
+    jobs += [(run_walker, (s, m, g)) for m in run for s, g in (("006", 1), ("018", 1), ("018", 5))]
     with ProcessPoolExecutor(min(16, max(2, (os.cpu_count() or 4) - 6))) as ex:
         for f in [ex.submit(*j) for j in jobs]:
             kind, a, b, v = f.result()
             res[kind].setdefault(a, {})[b] = v
+    if not kept:
+        kept = {"clean": {s: {c: v[BASE] for c, v in d.items()} for s, d in res["clean"].items()},
+                "target": {str(b): v for b, v in res["target"][BASE].items()}, "walker": {s: d[BASE] for s, d in res["walker"].items()}}
+        KEEP.write_text(json.dumps(kept), encoding="utf-8")
+    for s in sc:
+        for c in CASES:
+            res["clean"][s][c][BASE] = kept["clean"][s][c]
+    res["target"][BASE] = {int(b): v for b, v in kept["target"].items()}
+    for s, v in kept["walker"].items():
+        res["walker"][s][BASE] = v
     report(res, models, sc)
     if "--json" in args:
         Path(args[args.index("--json") + 1]).write_text(json.dumps(res), encoding="utf-8")
