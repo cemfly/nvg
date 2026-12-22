@@ -4,10 +4,12 @@ Konum (dy, dx, yx, yy, xy, xx): hafizadaki q noktasi yeni karede q + u(q)'dadir,
   u_y = dy + yx*(x-cx) + yy*(y-cy),   u_x = dx + xy*(y-cy) + xx*(x-cx)
 Yatma th: yx = th, xy = -th. Yaklasma zm: yy = xx = zm. Yalniz bu dordu olculur. Sensorun satir satir okumasindan
 gelen egilmeyi de serbestce olcmek denendi: karanlikta olcumu titretip %8 zarar verdi (22 Ara 2026).
-Iki adim: (1) ceyrek cozunurlukte butun kaymalar denenir, en iyileri ve onceki hizin gosterdigi yer tam
-karede puanlanir; (2) kazanan, kabadan inceye Gauss-Newton ile piksel altina indirilir. Hareketli nesneler
-dayanikli agirlikla disarida kalir. Girdiler VST biriminde: karenin gurultusu 1.
+Iki adim: (1) kaba kayma: onceki hizin gosterdigi yer tutmuyorsa ceyrek cozunurlukte butun kaymalar denenir;
+(2) kazanan, kabadan inceye Gauss-Newton ile piksel altina indirilir. Girdiler VST biriminde: karenin gurultusu 1.
+Kare 36 bolgeye ayrilir ve her bolgenin sozu sinirlidir: onunden gecen yakin, parlak biri (karenin 2/3'u bile olsa)
+izleyiciyi kapamaz. Donuste kare bulaniktir; keskin hafiza once ayni kadar bulandirilir, sonra karsilastirilir.
 Olcum (22 Ara 2026): gelen kareyi piksel alti oturtmak, agsiz cekirdegin puanini karanlikta 1.2-1.3 kat artirdi.
+Yakin kisi gecerken izleyici hatasi 3-8 pikselden 0.2'ye, ani donuste 1-2.4 pikselden 0.2'ye indi.
 """
 import numpy as np
 
@@ -21,7 +23,14 @@ TURN_STD, ZOOM_STD = 0.004, 0.0025 # yatma ve yaklasmanin kare basina olagan deg
 STILL = (0.0,) * 6
 Z_MIN = 6.0                        # eslesmenin gurultuden ayrilma derecesi (std): altinda hareket olculemez
 FIT_MIN = 0.45                     # dogru hizada ~1, yanlista ~0
-SURE = 0.8                         # onceki hizin gosterdigi yer bu kadar uyuyorsa butun kaymalar aranmaz (Pi'de zaman)
+SURE = 0.7                         # onceki hizin gosterdigi yer puanin bu kadarini aliyorsa baskasi aranmaz (Pi'de zaman)
+CAP, FLOOR = 100.0, 8.0            # 40x40 bolgenin oyu: en cok CAP/2 lehte, FLOOR aleyhte
+FADE = (1.0, 0.7, 0.5, 0.35, 0.25) # bulanik karede uyum zayiflar: butun bolgelerde ortak carpan, veriden secilir
+VOTE, SHARE, SAY = 3.0, 0.25, 5    # bolge oyunu bu farkla verir; arka plana en az bu pay ve bu kadar bolge yeter
+MODEL, ODD = 0.15, 16.0            # ince olcum: bolgeler arasi olagan sapma (px); bundan (^2 kat) cok sapan sayilmaz
+SMEAR = 3.0                        # hafiza ile karenin bulanikligi bundan (px) cok farkliysa esitlenir
+CROSS = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+RING = tuple((y, x) for y in range(-4, 5, 2) for x in range(-4, 5, 2))
 _C = {}
 
 
@@ -119,6 +128,56 @@ def fit(tmpl, cur, dy, dx, noise=0.0, st=2):
     return s / max(e - noise * m.size, 0.05 * e), st * s / e ** 0.5
 
 
+def blocks(tmpl, cur, dy, dx, noise, st=2):
+    """40x40 bolge basina (36): sablonun gurultusuz enerjisi, uyusma toplami, ham enerji"""
+    y, x = np.arange(max(-dy, 0), 240 - max(dy, 0), st), np.arange(max(-dx, 0), 240 - max(dx, 0), st)
+    m, c = tmpl[np.ix_(y, x)], cur[np.ix_(y + dy, x + dx)]
+    b = ((y // 40 * 6)[:, None] + x // 40).ravel()
+    e, s, k = (np.bincount(b, v.ravel(), 36) for v in (m * m, m * c, np.ones_like(m)))
+    return np.maximum(e - noise * k, 0), s, e
+
+
+def block_noise(var):
+    """hafizanin gurultusu bolge bolge: kenarda yeni gorunen yer gurultulu, ortasi temizdir"""
+    return var[::2, ::2].reshape(6, 20, 6, 20).mean(axis=(1, 3), dtype=np.float64).ravel()
+
+
+def quality(own, s, e):
+    """kaymanin puani: 'burada ayni sey var' ile 'ilgisiz' arasindaki olabilirlik farki, bolge basina sinirli.
+    Doner: puan, erisilebilecek en buyuk puan, uyusan ve soz sahibi bolge sayisi, bolgelerin puani"""
+    r = own / (e + 1e-6)                                                     # sablon gurultuluyse sozu o kadar az
+    w = r * np.minimum(1, CAP / np.maximum(r * own, CAP))
+    f = np.array(FADE)[:, None]
+    q = np.maximum(w * f * (s - f * own / 2), -FLOOR)
+    i = int(np.argmax(q.sum(axis=1)))
+    say = own * own > 25 * (e + 1e-6)
+    yes = say & (s > .6 * FADE[i] * own) & (s * s > 9 * e)
+    return float(q[i].sum()), float((w * own).sum()) / 2, int(yes.sum()), int(say.sum()), q[i]
+
+
+def smear(a, vy, vx):
+    """(vy, vx) boyunda duz hareket bulanikligi: iki uclu gecisle 9 esit ornek"""
+    for f in (1 / 3, 1 / 9):
+        a = (a + resample(a, f * vy, f * vx) + resample(a, -f * vy, -f * vx)) / 3
+    return np.float32(a)
+
+
+def common(H, b, prior, off, k):
+    """bolgelerin (36) denklemlerinden ortak hareket. Her bolgenin MODEL kadar kendi sapmasi olabilir (derinlik, okuma
+    egilmesi); bu sapma denklemden elenir, boylece cok dokulu tek bolge cozumu cekemez. Ortak hareketten cok ayrilan
+    bolge (yakindan gecen insan) sayilmaz. Doner: adim, kullanilan bilgi (4, 4)"""
+    s2, h, eye = max(MODEL / k, .05) ** 2, H[:, :2, :2], np.eye(2)
+    G = H[:, :, :2] @ np.linalg.inv(eye / s2 + h)
+    own, rhs = H - G @ H[:, :2], b - np.einsum("nij,nj->ni", G, b[:, :2])
+    M, d = np.linalg.inv(h + s2 * (h @ h) + .01 * eye), np.zeros(4)
+    for _ in range(3):
+        r = (b + H @ d)[:, :2]
+        w = 1 / (1 + np.einsum("ni,nij,nj->n", r, M, r) / ODD) ** 2
+        A = np.einsum("n,nij->ij", w, own)
+        d = -np.linalg.solve(A + np.diag(prior), w @ rhs + prior * off)
+    return d, A
+
+
 def search(m, c, count=3):
     """en olasi kaba kaymalar: ceyrek cozunurlukte +-MAX_SHIFT'in tamami, sonra yari cozunurlukte +-2"""
     m2, c2 = np.float32(_half(m)), np.float32(_half(c))
@@ -135,15 +194,19 @@ def search(m, c, count=3):
     return out
 
 
-def refine(m, c, var, pose, pred, jerk):
+def refine(m, c, var, pose, pred, jerk, soft=(0.0, 0.0), sharp=False):
     """kabadan inceye agirlikli Gauss-Newton. m, c: bant gecirilmis; var: hafizanin gurultu varyansi.
     pred: onceki hizla beklenen konum. Olcumun bilgisi (H) azsa sonuc ona dogru cekilir, coksa etkisi kalmaz.
-    Doner: konum, (olcumun y ve x bilgisi)"""
+    soft: bulanikliklari esitlemek icin hafizaya (sharp ise kareye) eklenecek hareket bulanikligi (px); varsa ince
+    ayrinti zaten yoktur, tam cozunurluk atlanir. Doner: konum, (olcumun y ve x bilgisi)"""
     ms, cs, vs = [m], [c], [var]
-    for _ in range(max(LEVELS)):
+    for lev in range(max(LEVELS)):
         ms.append(_half(ms[-1])), cs.append(_half(cs[-1])), vs.append(_half(vs[-1]) / 4)
+        if lev == 0 and any(soft):
+            a = cs if sharp else ms
+            a[1] = smear(np.float32(a[1]), soft[0] / 2, soft[1] / 2)
     dy, dx, *lin = pose
-    for lev, steps in zip(LEVELS, STEPS):
+    for lev, steps in zip(LEVELS, STEPS) if not any(soft) else ((2, 4), (1, 4)):
         t, q, k = np.float32(ms[lev]), np.float32(cs[lev]), 2.0 ** lev
         n, noise = t.shape[0], vs[lev] + 0.25 ** lev
         Y, X = _grid(n)
@@ -159,11 +222,12 @@ def refine(m, c, var, pose, pred, jerk):
             lim = (n - 1) / 2 - 1
             ok = (np.abs(uy) <= lim) & (np.abs(ux) <= lim)
             wt = (ok / (noise * (1 + z2 / 9.0) ** 2)).ravel()
-            H = (A * wt) @ A.T
-            info = H[0, 0], H[1, 1]
+            part = lambda v: v.reshape(-1, 6, n // 6, 6, n // 6).sum(axis=(2, 4), dtype=np.float64).reshape(-1, 36)      # noqa: B023, E731
+            H = np.stack([part(a * wt * A) for a in A]).transpose(2, 0, 1)                      # (36, 4, 4)
             off = np.float64([(dy - pred[0]) / k, (dx - pred[1]) / k, (lin[0] - lin[2]) / 2 - (pred[2] - pred[4]) / 2,
                               (lin[1] + lin[3]) / 2 - (pred[3] + pred[5]) / 2])
-            d = -np.linalg.solve(H + np.diag(prior), (A * wt) @ e.ravel() + prior * off)
+            d, H = common(H, part(A * wt * e.ravel()).T, prior, off, k)
+            info = H[0, 0], H[1, 1]
             d[:2] = np.clip(d[:2], -2, 2)
             dy, dx = dy + k * d[0], dx + k * d[1]
             th, zm = np.clip(d[2:], -.03, .03)
@@ -174,29 +238,53 @@ def refine(m, c, var, pose, pred, jerk):
 
 
 class Tracker:
-    """find(mem, cur, var, base) -> konum ya da None (emin degil ve donuyordu: hafiza silinsin).
-    base: son karenin hafiza izgarasina gore konumu; vel: kareler arasi hareket (piksel)"""
+    """find(mem, cur, var, base, share, soft) -> konum ya da None (emin degil ve donuyordu: hafiza silinsin).
+    base: son karenin hafiza izgarasina gore konumu; share: pozlamanin kare suresine orani; soft: hafizadaki hareket
+    bulanikligi (y, x piksel); vel: kareler arasi hareket (piksel)"""
 
     def __init__(self):
         self.vel, self.lost, self.score, self.z, self.jerk = (0.0, 0.0), 0, 0.0, 0.0, 1.0
 
-    def find(self, mem, cur, var, base=STILL):
+    def choose(self, m, c, noise, by, bx):
+        """kaba kayma. Kare iki katman olabilir: arka plan ve onunden gecen biri. Her bolge kendini daha iyi aciklayan
+        harekete oy verir; kafanin onceki hareketi oylarin dortte birini aliyorsa arka plan odur"""
+        lim = lambda v, a=232: int(np.clip(np.rint(v), -a, a))                                # noqa: E731
+        guess = lim(by + self.vel[0], MAX_SHIFT), lim(bx + self.vel[1], MAX_SHIFT)
+
+        def best(places):
+            return max(((d, quality(*blocks(m, c, *d, noise))) for d in ((lim(y), lim(x)) for y, x in places)), key=lambda v: v[1][0])
+        near, q = best((guess[0] + i, guess[1] + j) for i, j in CROSS)
+        if q[0] > SURE * q[1] and q[3] > SAY:
+            return near
+        ring = best((guess[0] + i, guess[1] + j) for i, j in RING)[0]
+        other, o = best((y + i, x + j) for y, x in ((0, 0), ring, *search(m, c)) for i, j in CROSS)
+        if q[0] >= o[0]:
+            return near
+        d = q[4] - o[4]
+        mine, theirs = int((d > VOTE).sum()), int((d < -VOTE).sum())
+        return near if mine >= max(SAY, SHARE * (mine + theirs)) else other
+
+    def find(self, mem, cur, var, base=STILL, share=0.0, soft=(0.0, 0.0)):
         m, c = _band(np.float32(mem)), _band(np.float32(cur))
         by, bx, *lin = base
-        noise = float(np.mean(var))
-        guess = int(np.rint(by + self.vel[0])), int(np.rint(bx + self.vel[1]))
-        score, z = fit(m, c, *(int(np.clip(v, -MAX_SHIFT, MAX_SHIFT)) for v in guess), noise=noise, st=2)
-        cand = {guess, (0, 0), *([] if score > SURE and z > 2 * Z_MIN else search(m, c))}
-        near = {(y + i, x + j) for y, x in cand for i, j in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
-        best = max(near, key=lambda d: fit(m, c, *d, st=3)[1])
+        noise, local = float(np.mean(var)), block_noise(var)
+        best = self.choose(m, c, local, by, bx)
+        fy, fx = (best[0] - by) * share, (best[1] - bx) * share                                # karenin kendi bulanikligi
+        gap = fy * fy + fx * fx - soft[0] ** 2 - soft[1] ** 2
+        add, sharp = (0.0, 0.0), gap < 0
+        if abs(gap) > SMEAR ** 2:
+            ay, ax = soft if sharp else (fy, fx)
+            f = (abs(gap) / (ay * ay + ax * ax)) ** .5
+            add = ay * f, ax * f
         pred = (by + self.vel[0], bx + self.vel[1], *lin)
         far = max(abs(best[0] - pred[0]), abs(best[1] - pred[1])) > 3 * self.jerk + 1      # ani hareket: gecmise guvenme
         jerk = JERK[1] * 4 if far else self.jerk
-        pose, info = refine(m, c, var, (float(best[0]), float(best[1]), *lin), pred, jerk)
+        pose, info = refine(m, c, var, (float(best[0]), float(best[1]), *lin), pred, jerk, add, sharp)
         n = tuple(int(np.clip(round(v), -MAX_SHIFT, MAX_SHIFT)) for v in pose[:2])
         self.score, self.z = fit(m, c, *n, noise=noise, st=1)
         sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and max(abs(v) for v in pose[2:]) < .15
-        if sane and self.score >= FIT_MIN and self.z >= Z_MIN:
+        yes, say = quality(*blocks(m, c, *n, local))[2:4]
+        if sane and (self.score >= FIT_MIN and self.z >= Z_MIN or say > SAY and yes >= max(SAY, SHARE * say)):
             miss = 0.0                                   # hizin olculen degisimi (tahmine cekilmeden onceki hali)
             for i in (0, 1):
                 raw = (pose[i] - pred[i]) * (1 + 1 / (jerk ** 2 * max(info[i], 1e-3)))

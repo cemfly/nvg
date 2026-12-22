@@ -48,13 +48,13 @@ def row_fix(s):
 class FastTracker(track.Tracker):
     def __init__(self):
         super().__init__()
-        self.st, self.pose = np.zeros(6, np.float32), np.zeros(6, np.float32)
+        self.st, self.pose = np.zeros(9, np.float32), np.zeros(6, np.float32)
 
-    def find(self, mem, cur, var, base=track.STILL):
-        self.st[:] = *self.vel, self.lost, 0, 0, self.jerk
+    def find(self, mem, cur, var, base=track.STILL, share=0.0, soft=(0.0, 0.0)):
+        self.st[:] = *self.vel, self.lost, 0, 0, self.jerk, share, *soft
         ok = _lib.nvg_track(mem, cur, var, np.float32(base), self.st, self.pose)
         self.vel, self.lost = (float(self.st[0]), float(self.st[1])), int(self.st[2])
-        self.score, self.z, self.jerk = (float(v) for v in self.st[3:])
+        self.score, self.z, self.jerk = (float(v) for v in self.st[3:6])
         return tuple(float(v) for v in self.pose) if ok else None
 
 
@@ -73,8 +73,8 @@ class FastCore(C.Core):
     def _convert(self, k, r):
         self.lib.nvg_convert(self.mem, self.var, *self.par, k, r)
 
-    def _align(self, cur):
-        pose = self.tracker.find(self.mem, cur, self.var, self.base)
+    def _align(self, cur, share):
+        pose = self.tracker.find(self.mem, cur, self.var, self.base, share, self.soft)
         if pose is None:
             return None, None
         ny, nx, self.base = C.split(pose)
@@ -103,12 +103,12 @@ class FastCore(C.Core):
         if self.mem is not None:
             if (k, r) != self.par:
                 self._convert(k, r)
-            moved, fresh = self._align(cur)
+            moved, fresh = self._align(cur, share)
         self.par = (k, r)
         if moved is None:
             self._start(cur.copy())
             moved, fresh = cur, np.ones(cur.shape, np.uint8)          # tek olcum
-            self.blur = self.speed * share
+            self._set_blur(self.speed * share)
         else:
             self._match_blur(share)
             self.lib.nvg_match_light(self.mem, moved, self.var, k, r, self.light)

@@ -168,7 +168,7 @@ class Core:
     def reset(self):
         self.mem = self.var = self.hold = self.hid = None
         self.par = noise()
-        self.blur = 0.0                            # hafizadaki hareket bulanikligi (piksel)
+        self.blur, self.soft = 0.0, (0.0, 0.0)     # hafizadaki hareket bulanikligi: piksel, yonuyle (y, x)
         self.base = track.STILL                    # son karenin hafiza izgarasina gore konumu (|kayma| <= 0.5)
         self.sigma = None                          # son goruntunun beklenen gurultusu (VST birimi)
 
@@ -189,9 +189,15 @@ class Core:
         self.var = np.float32(self.var * (k0 * pos + r0 * r0) / (k * pos + r * r))
         self.mem = vst(lin, k, r)
 
-    def _align(self, cur):
+    def _set_blur(self, blur):
+        """yon: son belirgin hareketin yonu"""
+        way = self.tracker.vel if self.speed > .5 else self.soft
+        n = float(np.hypot(*way))
+        self.blur, self.soft = blur, (way[0] / n * blur, way[1] / n * blur) if n > 1e-6 else (0.0, 0.0)
+
+    def _align(self, cur, share):
         """kareyi hafizaya oturt; doner: oturtulmus kare, yeni acilan yerler"""
-        pose = self.tracker.find(self.mem, cur, self.var, self.base)
+        pose = self.tracker.find(self.mem, cur, self.var, self.base, share, self.soft)
         if pose is None:
             return None, None
         ny, nx, self.base = split(pose)
@@ -209,11 +215,12 @@ class Core:
         """kafa durunca keskin kareler, donerken birikmis bulanik hafizayla ugrasmasin: hafizanin guveni dusurulur.
         22 Ara 2026: ani donusten sonraki ilk 0.6 sn'de puan 1.5 kat artti. share: pozlamanin kare suresine orani"""
         now = self.speed * share
-        self.blur += max(float(np.mean(self.var / (1 + self.var))), .05) * (now - self.blur)
-        gap = self.blur - now
+        blur = self.blur + max(float(np.mean(self.var / (1 + self.var))), .05) * (now - self.blur)
+        gap = blur - now
         if gap > BLUR_MIN:
             self.var = np.maximum(self.var, np.float32(min(1.0, (gap / BLUR_K) ** 2)))
-            self.blur = now + .3 * gap
+            blur = now + .3 * gap
+        self._set_blur(blur)
 
     def _regrid(self):
         """hafiza izgarasi kameraya gore fazla dondu/olceklendi: bir kez yeniden ornekle"""
@@ -228,11 +235,12 @@ class Core:
         if self.mem is not None:
             if (k, r) != self.par:
                 self._convert(k, r)
-            moved, fresh = self._align(cur)
+            moved, fresh = self._align(cur, share)
         self.par = (k, r)
         if self.mem is None or moved is None:
             self._start(cur)
-            moved, self.blur = cur, self.speed * share
+            moved = cur
+            self._set_blur(self.speed * share)
         else:
             self._match_blur(share)
             self.mem = match_light(self.mem, moved, self.var, k, r)

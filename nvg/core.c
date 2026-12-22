@@ -160,7 +160,6 @@ API void nvg_row_fix(in_t s, out_t o)
 }
 
 /* ---- izleyici */
-#define SURE .8f                       /* uyum bunun ustundeyse onceki hiz dogru demektir */
 #define CUBIC(f, w0, w1, w2, w3)                                   \
     float w0 = ((-.5f * f + 1.0f) * f - .5f) * f;                  \
     float w1 = (1.5f * f - 2.5f) * f * f + 1.0f;                   \
@@ -275,6 +274,62 @@ static void fit(const float *m, const float *c, int n, int dy, int dx, float noi
     out[1] = (float)(st * s / sqrt(e));
 }
 
+/* 40x40 bolgelerin oyu: nvg.track.blocks (st = 2) + quality */
+enum { BL = 36 };
+typedef struct { float q, full, part[BL]; int yes, say; } Vote;
+static const float FADE[5] = {1, .7f, .5f, .35f, .25f};
+static void vote(const float *m, const float *c, int dy, int dx, const float *noise, Vote *v)
+{
+    float e[BL] = {0}, s[BL] = {0}, own[BL], r, w[BL];
+    int k[BL] = {0}, y0 = MAX(-dy, 0), y1 = N - MAX(dy, 0), x0 = MAX(-dx, 0), x1 = N - MAX(dx, 0), top = 0;
+    for (int y = y0; y < y1; y += 2) {
+        const float *p = m + y * N, *q = c + (y + dy) * N + dx;
+        for (int b = 0; b < 6; b++) {
+            int a = MAX(x0, b * 40), z = MIN(x1, b * 40 + 40), i = y / 40 * 6 + b;
+            a += (a - x0) & 1;                                              /* x0'dan baslayan 2 adimli izgara */
+            if (a >= z) continue;
+            float es = 0, ss = 0;
+            for (int x = a; x < z; x += 2) es += p[x] * p[x], ss += p[x] * q[x];
+            e[i] += es, s[i] += ss, k[i] += (z - a + 1) / 2;
+        }
+    }
+    v->full = 0, v->q = -1e30f, v->yes = v->say = 0;
+    for (int i = 0; i < BL; i++) {
+        own[i] = MAX(e[i] - noise[i] * k[i], 0.0f), r = own[i] / (e[i] + 1e-6f);
+        w[i] = r * MIN(1.0f, 100 / MAX(r * own[i], 100.0f));
+        v->full += .5f * w[i] * own[i];
+    }
+    for (int f = 0; f < 5; f++) {
+        float q = 0;
+        for (int i = 0; i < BL; i++) q += MAX(w[i] * FADE[f] * (s[i] - FADE[f] * own[i] / 2), -8.0f);
+        if (q > v->q) v->q = q, top = f;
+    }
+    for (int i = 0; i < BL; i++) {
+        v->part[i] = MAX(w[i] * FADE[top] * (s[i] - FADE[top] * own[i] / 2), -8.0f);
+        int say = own[i] * own[i] > 25 * (e[i] + 1e-6f);
+        v->say += say, v->yes += say && s[i] > .6f * FADE[top] * own[i] && s[i] * s[i] > 9 * e[i];
+    }
+}
+/* tek kaymayi puanla, eskisinden iyiyse al */
+static void better(const float *m, const float *c, int y, int x, const float *noise, Vote *best, int *at)
+{
+    Vote v;
+    y = iclip(y, 8 - N, N - 8), x = iclip(x, 8 - N, N - 8);
+    vote(m, c, y, x, noise, &v);
+    if (v.q > best->q) *best = v, at[0] = y, at[1] = x;
+}
+
+/* nvg.track.smear: (vy, vx) boyunda 9 orneklik duz bulaniklik, yerinde */
+static void smear(float *a, int n, float vy, float vx)
+{
+    static float p[NN], q[NN];
+    for (int f = 3; f <= 9; f += 6) {
+        float u[6] = {vy / f, vx / f}, w[6] = {-vy / f, -vx / f};
+        resample(a, p, n, u), resample(a, q, n, w);
+        for (int i = 0; i < n * n; i++) a[i] = (a[i] + p[i] + q[i]) * (1 / 3.0f);
+    }
+}
+
 static void band(const float *a, float *o)
 {
     big_blur31(a, o);
@@ -300,21 +355,60 @@ static void solve4(double H[4][4], double *b)
     }
 }
 
-/* kabadan inceye agirlikli Gauss-Newton: nvg.track.refine. pred: beklenen konum, info: olcumun y, x bilgisi */
+/* nvg.track.common: bolgelerin (H'nin ust ucgeni 10, b 4 sayi) ortak hareketi -> d; info: kullanilan y, x bilgisi */
+static void common(double S[BL][14], const double *prior, const double *off, double k, double *d, float *info)
+{
+    static const int at[4][4] = {{0, 1, 2, 3}, {1, 4, 5, 6}, {2, 5, 7, 8}, {3, 6, 8, 9}};
+    double O[BL][14], M[BL][3], s2 = MAX(.15 / k, .05);
+    s2 *= s2;
+    for (int n = 0; n < BL; n++) {
+        const double *s = S[n];
+        double a = s[0], b = s[1], c = s[4], p = a + 1 / s2, q = c + 1 / s2, t = p * q - b * b;
+        for (int i = 0, m = 0; i < 4; i++) {
+            double u = s[at[i][0]], v = s[at[i][1]], g0 = (u * q - v * b) / t, g1 = (v * p - u * b) / t;
+            for (int j = i; j < 4; j++, m++) O[n][m] = s[m] - g0 * s[at[0][j]] - g1 * s[at[1][j]];
+            O[n][10 + i] = s[10 + i] - g0 * s[10] - g1 * s[11];
+        }
+        double m0 = a + s2 * (a * a + b * b) + .01, m2 = c + s2 * (c * c + b * b) + .01, m1 = b + s2 * b * (a + c);
+        t = m0 * m2 - m1 * m1;
+        M[n][0] = m2 / t, M[n][1] = -m1 / t, M[n][2] = m0 / t;
+    }
+    for (int i = 0; i < 4; i++) d[i] = 0;
+    for (int it = 0; it < 3; it++) {
+        double H[4][4] = {{0}}, b[4] = {0};
+        for (int n = 0; n < BL; n++) {
+            double r[2], w;
+            for (int i = 0; i < 2; i++) { r[i] = S[n][10 + i]; for (int j = 0; j < 4; j++) r[i] += S[n][at[i][j]] * d[j]; }
+            w = 1 + (M[n][0] * r[0] * r[0] + 2 * M[n][1] * r[0] * r[1] + M[n][2] * r[1] * r[1]) / 16;
+            w = 1 / (w * w);
+            for (int i = 0; i < 4; i++) { b[i] += w * O[n][10 + i]; for (int j = 0; j < 4; j++) H[i][j] += w * O[n][at[i][j]]; }
+        }
+        info[0] = (float)H[0][0], info[1] = (float)H[1][1];
+        for (int i = 0; i < 4; i++) H[i][i] += prior[i], b[i] += prior[i] * off[i];
+        solve4(H, b);
+        for (int i = 0; i < 4; i++) d[i] = -b[i];
+    }
+}
+
+/* kabadan inceye agirlikli Gauss-Newton: nvg.track.refine. pred: beklenen konum, info: olcumun y, x bilgisi;
+   soft: hafizaya (sharp ise kareye) eklenecek bulaniklik */
 #define TURN_W (1 / (.004 * .004))
 #define ZOOM_W (1 / (.0025 * .0025))
-static void refine(const float *m, const float *c, const float *var, float *pose, const float *pred, float jerk, float *info)
+static void refine(const float *m, const float *c, const float *var, float *pose, const float *pred, float jerk,
+                   const float *soft, int sharp, float *info)
 {
     static float ms[3][NN], cs[3][NN], vs[3][NN], s[NN], gy[NN], gx[NN], e[NN], z[NN];
-    static const int steps[3] = {3, 3, 4};
+    int blurred = soft[0] != 0 || soft[1] != 0, steps[3] = {3, blurred ? 4 : 3, 4};
     memcpy(ms[0], m, sizeof ms[0]);
     memcpy(cs[0], c, sizeof cs[0]);
     memcpy(vs[0], var, sizeof vs[0]);
-    for (int l = 1, n = N; l < 3; l++, n /= 2)
+    for (int l = 1, n = N; l < 3; l++, n /= 2) {
         half(ms[l - 1], ms[l], n, .25f), half(cs[l - 1], cs[l], n, .25f), half(vs[l - 1], vs[l], n, .0625f);
+        if (l == 1 && blurred) smear(sharp ? cs[1] : ms[1], 120, soft[0] / 2, soft[1] / 2);
+    }
     double at[6];
     for (int i = 0; i < 6; i++) at[i] = pose[i];
-    for (int lev = 2; lev >= 0; lev--) {
+    for (int lev = 2; lev >= blurred; lev--) {
         int n = N >> lev;
         float k = (float)(1 << lev), own = lev == 2 ? .0625f : lev == 1 ? .25f : 1.0f, mid = (n - 1) * .5f, lim = mid - 1;
         const float *t = ms[lev], *g = t;
@@ -333,7 +427,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
             resample(cs[lev], e, n, u);
             for (int i = 0; i < n * n; i++) e[i] -= t[i];
             box(e, z, n, n, 3);
-            double H[4][4] = {{0}}, b[4] = {0};
+            double S[BL][14] = {{0}}, d[4];
             for (int y = 0; y < n; y++) {
                 /* ayri basit donguler: Pi'nin derleyicisi de vektorlestirebilsin */
                 const float *restrict py = gy + y * n, *restrict px = gx + y * n, *restrict pe = e + y * n;
@@ -344,54 +438,48 @@ static void refine(const float *m, const float *c, const float *var, float *pose
                     float over = MAX(fabsf(oy + u[2] * X[x]), fabsf(ox + gX * X[x])) - lim;
                     wr[x] = over <= 0 ? 1.0f / (q * i * i) : 0.0f;
                 }
-                float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0, s9 = 0, sa = 0, sb = 0, sc = 0, sd = 0;
-                for (int x = 0; x < n; x++) {
-                    float A = py[x], B = px[x], C = A * X[x] - B * Y, D = A * Y + B * X[x], w = wr[x];
-                    float wA = w * A, wB = w * B, wC = w * C, wD = w * D, f = pe[x];
-                    s0 += wA * A, s1 += wA * B, s2 += wA * C, s3 += wA * D, s4 += wB * B, s5 += wB * C, s6 += wB * D;
-                    s7 += wC * C, s8 += wC * D, s9 += wD * D, sa += wA * f, sb += wB * f, sc += wC * f, sd += wD * f;
+                for (int g6 = 0, w6 = n / 6; g6 < 6; g6++) {
+                    float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0, s9 = 0, sa = 0, sb = 0, sc = 0, sd = 0;
+                    for (int x = g6 * w6; x < g6 * w6 + w6; x++) {
+                        float A = py[x], B = px[x], C = A * X[x] - B * Y, D = A * Y + B * X[x], w = wr[x];
+                        float wA = w * A, wB = w * B, wC = w * C, wD = w * D, f = pe[x];
+                        s0 += wA * A, s1 += wA * B, s2 += wA * C, s3 += wA * D, s4 += wB * B, s5 += wB * C, s6 += wB * D;
+                        s7 += wC * C, s8 += wC * D, s9 += wD * D, sa += wA * f, sb += wB * f, sc += wC * f, sd += wD * f;
+                    }
+                    float a[14] = {s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, sa, sb, sc, sd};
+                    double *o = S[y / w6 * 6 + g6];
+                    for (int i = 0; i < 14; i++) o[i] += a[i];
                 }
-                float a[14] = {s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, sa, sb, sc, sd};
-                for (int i = 0, q = 0; i < 4; i++)
-                    for (int j = i; j < 4; j++) H[i][j] += a[q++];
-                for (int i = 0; i < 4; i++) b[i] += a[10 + i];
             }
             double w[4] = {k / jerk * k / jerk, k / jerk * k / jerk, TURN_W, ZOOM_W};
             double off[4] = {(at[0] - pred[0]) / k, (at[1] - pred[1]) / k, (at[2] - at[4]) / 2 - (pred[2] - pred[4]) / 2,
                              (at[3] + at[5]) / 2 - (pred[3] + pred[5]) / 2};
-            info[0] = (float)H[0][0], info[1] = (float)H[1][1];
-            for (int i = 0; i < 4; i++) H[i][i] += w[i], b[i] += w[i] * off[i];
-            for (int i = 0; i < 4; i++)
-                for (int j = 0; j < i; j++) H[i][j] = H[j][i];
-            solve4(H, b);
-            double p = CLIP(-b[0], -2, 2), q = CLIP(-b[1], -2, 2), th = CLIP(-b[2], -.03, .03), zm = CLIP(-b[3], -.03, .03);
+            common(S, w, off, k, d, info);
+            double p = CLIP(d[0], -2, 2), q = CLIP(d[1], -2, 2), th = CLIP(d[2], -.03, .03), zm = CLIP(d[3], -.03, .03);
             at[0] += k * p, at[1] += k * q, at[2] += th, at[3] += zm, at[4] -= th, at[5] += zm;
-            if (MAX(fabs(p), fabs(q)) < .02 && MAX(fabs(b[2]), fabs(b[3])) * n < .04) break;
+            if (MAX(fabs(p), fabs(q)) < .02 && MAX(fabs(d[2]), fabs(d[3])) * n < .04) break;
         }
     }
     for (int i = 0; i < 6; i++) pose[i] = (float)at[i];
 }
 
-/* bir izleme adimi. st: vy, vx, kayip, uyum, z, jerk; base: hafiza izgarasina gore son konum. Doner: 1 konum bulundu
-   ya da surduruldu (pose), 0 hafiza silinsin */
-API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
+/* nvg.track.Tracker.choose: kaba kayma -> at */
+static void choose(const float *m, const float *c, const float *noise, int gy, int gx, int *at)
 {
-    static float m[NN], c[NN], m2[120 * 120], c2[120 * 120], m4[3600], c4[3600];
+    static const int cross[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    static float m2[120 * 120], c2[120 * 120], m4[3600], c4[3600];
     enum { R = MAXS / 4, D = 2 * R + 1 };
-    float z[D][D], f[2], best = -1e30f;
-    int cand[5][2], by = 0, bx = 0;
-    band(mem, m), band(cur, c);
-    double mean = 0;
-    for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
-    cand[0][0] = (int)rintf(base[0] + st[0]), cand[0][1] = (int)rintf(base[1] + st[1]), cand[1][0] = cand[1][1] = 0;
-    fit(m, c, N, iclip(cand[0][0], -MAXS, MAXS), iclip(cand[0][1], -MAXS, MAXS), (float)(mean / NN), 2, f);
-    int many = f[0] > SURE && f[1] > 2 * 6.0f ? 2 : 5;          /* onceki hiz tuttuysa butun kaymalari arama */
-    if (many == 5) {
-        half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
-        for (int y = 0; y < D; y++)
-            for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
-    }
-    for (int i = 2; i < many; i++) {
+    Vote near = {.q = -1e30f}, ring = near, other = near;
+    float z[D][D], f[2];
+    int cand[5][2] = {{0, 0}}, far[2] = {0, 0}, mine = 0, theirs = 0;
+    for (int j = 0; j < 5; j++) better(m, c, gy + cross[j][0], gx + cross[j][1], noise, &near, at);
+    if (near.q > .7f * near.full && near.say > 5) return;
+    for (int y = -4; y < 5; y += 2)
+        for (int x = -4; x < 5; x += 2) better(m, c, gy + y, gx + x, noise, &ring, cand[1]);
+    half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
+    for (int y = 0; y < D; y++)
+        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
+    for (int i = 2; i < 5; i++) {
         int py = 0, px = 0;
         for (int y = 0; y < D; y++)
             for (int x = 0; x < D; x++) if (z[y][x] > z[py][px]) py = y, px = x;
@@ -405,12 +493,32 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
                 if (f[1] > top) top = f[1], cand[i][0] = 2 * y, cand[i][1] = 2 * x;
             }
     }
-    for (int i = 0; i < many; i++)
-        for (int j = 0; j < 5; j++) {
-            int y = iclip(cand[i][0] + (j == 1) - (j == 2), -N + 8, N - 8), x = iclip(cand[i][1] + (j == 3) - (j == 4), -N + 8, N - 8);
-            fit(m, c, N, y, x, 0, 3, f);
-            if (f[1] > best) best = f[1], by = y, bx = x;
-        }
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 5; j++) better(m, c, cand[i][0] + cross[j][0], cand[i][1] + cross[j][1], noise, &other, far);
+    if (near.q >= other.q) return;
+    for (int i = 0; i < BL; i++) mine += near.part[i] - other.part[i] > 3, theirs += near.part[i] - other.part[i] < -3;
+    if (mine < MAX(5, .25f * (mine + theirs))) at[0] = far[0], at[1] = far[1];
+}
+
+/* bir izleme adimi. st: vy, vx, kayip, uyum, z, jerk, pozlama payi, hafizanin bulanikligi (y, x); base: hafiza izgarasina
+   gore son konum. Doner: 1 konum bulundu ya da surduruldu (pose), 0 hafiza silinsin */
+API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
+{
+    static float m[NN], c[NN];
+    float f[2], local[BL] = {0};
+    int at[2] = {0, 0}, by, bx;
+    band(mem, m), band(cur, c);
+    double mean = 0;
+    for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
+    for (int y = 0; y < N; y += 2)
+        for (int x = 0; x < N; x += 2) local[y / 40 * 6 + x / 40] += var[y * N + x] / 400;
+    choose(m, c, local, iclip((int)rintf(base[0] + st[0]), -MAXS, MAXS), iclip((int)rintf(base[1] + st[1]), -MAXS, MAXS), at);
+    by = at[0], bx = at[1];
+    float fy = (by - base[0]) * st[6], fx = (bx - base[1]) * st[6], gap = fy * fy + fx * fx - st[7] * st[7] - st[8] * st[8], add[2] = {0, 0};
+    if (fabsf(gap) > 9) {                                                     /* bulanikliklari esitle */
+        float ay = gap < 0 ? st[7] : fy, ax = gap < 0 ? st[8] : fx, q = sqrtf(fabsf(gap) / (ay * ay + ax * ax));
+        add[0] = ay * q, add[1] = ax * q;
+    }
     memcpy(pose, base, 6 * sizeof(float));
     pose[0] = by, pose[1] = bx;
     float pred[6], info[2], far;
@@ -418,12 +526,15 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     pred[0] += st[0], pred[1] += st[1];
     far = MAX(fabsf(by - pred[0]), fabsf(bx - pred[1]));                       /* ani hareket: gecmise guvenme */
     float jerk = far > 3 * st[5] + 1 ? 16.0f : st[5];
-    refine(m, c, var, pose, pred, jerk, info);
-    fit(m, c, N, iclip((int)rintf(pose[0]), -MAXS, MAXS), iclip((int)rintf(pose[1]), -MAXS, MAXS), (float)(mean / NN), 1, f);
+    refine(m, c, var, pose, pred, jerk, add, gap < 0, info);
+    by = iclip((int)rintf(pose[0]), -MAXS, MAXS), bx = iclip((int)rintf(pose[1]), -MAXS, MAXS);
+    fit(m, c, N, by, bx, (float)(mean / NN), 1, f);
+    Vote v;
+    vote(m, c, by, bx, local, &v);
     st[3] = f[0], st[4] = f[1];
     int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS;
     for (int i = 2; i < 6; i++) sane &= fabsf(pose[i]) < .15f;
-    if (sane && f[0] >= .45f && f[1] >= 6.0f) {
+    if (sane && ((f[0] >= .45f && f[1] >= 6.0f) || (v.say > 5 && v.yes >= MAX(5, .25f * v.say)))) {
         float miss = 0, j2 = st[5] * st[5];
         for (int i = 0; i < 2; i++) {
             float q = 1 / MAX(info[i], 1e-3f), t = (pose[i] - pred[i]) * (1 + q / (jerk * jerk));

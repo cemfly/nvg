@@ -72,6 +72,52 @@ def test_tracker_same_pose():
         p, q = a.find(m, c, v), b.find(m, c, v)
         assert np.abs(np.array(p) - q)[:2].max() < .02 and np.abs(np.array(p) - q)[2:].max() < 2e-4
         assert a.lost == b.lost == 0 and abs(a.score - b.score) < .01 and abs(a.jerk - b.jerk) < .02
+    blur = lambda x, v: np.maximum(sum(_look(big, 0, x + v * u) for u in (-.4, -.2, 0, .2, .4)) / 5, 0)      # noqa: E731
+    person = np.maximum(_look(big, 0, 3), 0)
+    person[40:, 50:170] = 3 * np.maximum(_look(big, 9, 40), 0)[40:, 50:170]
+    for frame, vel, share, soft in ((blur(14, 14), (0, 0), 1.0, (0, 0)), (blur(12, 12), (0, -13), 1.0, (0, 5)),
+                                    (_look(big, 0, 0), (0, -9), .8, (2, 9)), (person, (0, -3), .8, (0, 0))):
+        c = C.vst(_noisy(frame, rng), K, R)
+        a, b = track.Tracker(), fast.FastTracker()
+        a.vel = b.vel = vel
+        p, q = a.find(m, c, v, track.STILL, share, soft), b.find(m, c, v, track.STILL, share, soft)
+        assert np.abs(np.array(p) - q)[:2].max() < .02 and np.abs(np.array(p) - q)[2:].max() < 2e-4
+        assert a.lost == b.lost == 0 and abs(a.jerk - b.jerk) < .02
+
+
+def _turn(big, pos, rng, share=1.0):
+    """kamera saga giderken bulanik kareler: (kare, keskin konum, kare basina kayma)"""
+    for i, x in enumerate(pos):
+        v = x - pos[i - 1] if i else 0.0
+        s = sum(_look(big, 0, x - 60 + v * share * u) for u in (-.4, -.2, 0, .2, .4)) / 5
+        yield _noisy(np.maximum(s, 0), rng), v
+
+
+def test_tracker_is_exact_while_the_view_is_blurred():
+    """22 Ara 2026: keskin hafiza bulanik kareyle dogrudan karsilastirilinca donuste 1-3 piksel kaciyordu"""
+    big = _scene(620)
+    for seed in (11, 12):
+        c, pos, err = fast.FastCore(TABLE), [0.0] * 15 + [14.0 * i for i in range(1, 9)] + [112.0] * 4, []
+        for s, v in _turn(big, pos, np.random.default_rng(seed)):
+            c.step(s, share=1.0)
+            err.append(abs(c.tracker.vel[1] + v))
+        assert max(err[15:]) < .6 and np.median(err[15:]) < .15 and c.tracker.lost == 0
+
+
+@pytest.mark.parametrize("width,speed,gain", [(60, 3, 3), (120, 5, 4), (160, 3, 5)])
+def test_close_person_does_not_capture_the_tracker(width, speed, gain):
+    """onunden gecen, karenin 2/3'unu kaplayan parlak ve dokulu biri: arka plan izlenmeye devam etmeli"""
+    big, cloth, rng, c, err = _scene(), _scene(700, 8), np.random.default_rng(4), fast.FastCore(TABLE), []
+    x = np.arange(240)
+    for i in range(60):
+        sway = [2 * np.sin(.35 * j) for j in (i - 1, i)]
+        s, left = np.maximum(_look(big, 0, sway[1]), 0) * .4 + 2, speed * (i - 12) - width
+        on = (x >= left) & (x < left + width)
+        s[30:, on] = (gain * (np.maximum(cloth[100:310, 300 - left:][:, x[on]], 0) * .4 + 2))
+        c.step(_noisy(s, rng))
+        if i > 12:
+            err.append(abs(c.tracker.vel[1] + sway[1] - sway[0]))
+    assert np.median(err) < .25 and np.percentile(err, 90) < .8
 
 
 def test_gate_planes_fuse():

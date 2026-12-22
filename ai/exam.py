@@ -186,7 +186,7 @@ def make(name, still=False):
         from nvg.net import Net
         core, fix = C.Core(table, net and Net(net)), pl.row_fix
     if still:
-        core.tracker.find = lambda mem, cur, var, base: track.STILL
+        core.tracker.find = lambda *_: track.STILL
     return lambda s, c: core.step(fix(np.float32(s)), *C.noise(scale=c), .99 if c == 1 else .66)
 
 
