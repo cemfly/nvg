@@ -54,6 +54,7 @@ class FrameSource:
         self._exp, self._gain = 0, 1.0 # son karenin pozlamasi (us) ve analog kazanci
         self._long = None              # duragandaki son pozlama x kazanc
         self._settle = 0               # hareket bitti, uzun pozlama henuz gelmedi: kalan kare hakki
+        self.shift, self._check = 0, True                      # ham degerin bit hizasi; ilk karede duzey denetlenir
         if self.raw_on:
             rawmod.load_native(log)
 
@@ -62,8 +63,13 @@ class FrameSource:
         return self.cam is not None
 
     def open(self):
+        self._check = True
         if self._factory is not None:
             self.cam = self._factory()
+            try:
+                self._layout(self.cam)
+            except ValueError as e:
+                self._raw_off(e)
             return
         try:
             self._open()
@@ -82,6 +88,17 @@ class FrameSource:
         self.raw_on = False
         self.log(f"ham veri kullanilamiyor, ISP karesine donuldu: {reason}")
 
+    def _layout(self, cam):
+        """acilan ham akisin gercek bicimi: Pi 5 ayni istege 'SBGGR16' ile, 4 bit sola yasli deger verir"""
+        ask = getattr(cam, "camera_configuration", None)
+        if not self.raw_on or ask is None:
+            return
+        r = ask()["raw"]
+        self.shift = rawmod.shift_of(r["format"])
+        if tuple(r["size"]) != rawmod.SIZE:
+            raise ValueError(f"beklenmeyen ham boy: {r['size']}")
+        self.log(f"ham akis: {r['format']} {r['size'][0]}x{r['size'][1]}")
+
     def _open(self):
         from libcamera import Transform
         from picamera2 import Picamera2
@@ -97,6 +114,7 @@ class FrameSource:
                 transform=Transform(hflip=self.cfg.hflip, vflip=self.cfg.vflip),
                 controls={"FrameDurationLimits": frame_limits(self.cfg)},
             ))
+            self._layout(cam)
             cam.start()
             crop = square_crop(cam, self.log, self.cfg.camera_timeout)
             if crop:
@@ -165,7 +183,8 @@ class FrameSource:
             if self.raw_on:
                 try:
                     self.scale = self._scale()
-                    y = rawmod.from_request(req, self.scale, self.linear)
+                    y = rawmod.from_request(req, self.scale, self.linear, self.shift, self._check)
+                    self._check = False
                 except Exception as e:
                     self._raw_off(e)
             if y is None:

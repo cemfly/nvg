@@ -132,6 +132,43 @@ def test_raw_bad_buffer_falls_back_to_isp():
     assert not src.raw_on and len([m for m in logs if "ham veri" in m]) == 1      # her karede yazmaz
 
 
+class _FormatCam(_FakeCam):
+    """etkin ham bicimini soyleyen kamera; sahne 257-1257 DN"""
+    fmt, left, size = "SBGGR12", 0, (2028, 1520)
+
+    def camera_configuration(self):
+        return {"raw": {"format": self.fmt, "size": self.size}}
+
+    def wait(self, job, timeout=None):
+        r = _RawReq(False)
+        f = np.tile(np.linspace(257, 1257, 2032).astype("<u2"), (1520, 1)) << self.left
+        r.make_array = lambda name: f.view(np.uint8) if name == "raw" else np.full((360, 240), 50, np.uint8)
+        return r
+
+
+def test_pi5_raw_gives_the_same_picture_as_pi4():
+    got = []
+    for fmt, left in (("SBGGR12", 0), ("SRGGB16", 4)):
+        cam, logs = _FormatCam(), []
+        cam.fmt, cam.left = fmt, left
+        src = FrameSource(Config(raw=True, core=True), log=logs.append, factory=lambda: cam)
+        src.open()
+        got.append(src.read()[0])
+        assert src.raw_on and any(fmt in m for m in logs)
+    assert np.array_equal(*got) and np.ptp(got[0]) > 500
+
+
+@pytest.mark.parametrize("fmt,left,size", [("BGGR_PISP_COMP1", 0, (2028, 1520)), ("SBGGR12", 0, (2028, 1080)),
+                                           ("SBGGR12", 4, (2028, 1520)), ("SBGGR16", 0, (2028, 1520))])
+def test_unexpected_raw_layout_falls_back_instead_of_showing_garbage(fmt, left, size):
+    cam, logs = _FormatCam(), []
+    cam.fmt, cam.left, cam.size = fmt, left, size
+    src = FrameSource(Config(raw=True), log=logs.append, factory=lambda: cam)
+    src.open()
+    y, _ = src.read()
+    assert not src.raw_on and (y == 50).all() and len([m for m in logs if "ISP karesine" in m]) == 1
+
+
 class _ExpCam(_FakeCam):
     """ham sinyal pozlamayla orantili: 66 ms'de siyahin (256.8) 40 DN ustu"""
     def __init__(self, ms=66, gain=22.0):

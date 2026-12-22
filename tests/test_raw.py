@@ -58,3 +58,35 @@ def test_planes_centre_equals_bin6():
 
 def test_planes_saturated_no_overflow():
     assert (raw.planes(_frame(4095)) == 4095 * 9).all()
+
+
+# ---- Pi 5: ayni sensor, ayni 12 bit, ama 4 bit sola yasli
+def test_known_raw_formats():
+    assert raw.shift_of("SBGGR12") == raw.shift_of("SRGGB12") == 0 and raw.shift_of("SBGGR16") == raw.shift_of("SGRBG16") == 4
+    for bad in ("SBGGR12_CSI2P", "BGGR_PISP_COMP1", "SBGGR10", ""):
+        with pytest.raises(ValueError):
+            raw.shift_of(bad)
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_pi5_left_aligned_frame_gives_the_same_sums(native, monkeypatch):
+    """22 Ara 2026: kod sola yasli kareyi bilmiyordu; hata vermeden goruntuyu duz yesile ceviriyor, C toplami tasiyordu"""
+    if native and not raw.load_native(lambda *_: None):
+        pytest.skip("C derleyici yok")
+    if not native:
+        monkeypatch.setattr(raw, "_native", None)
+    f = np.random.default_rng(3).integers(0, 4096, (1520, 2032)).astype(np.uint16)
+    want = raw.bin6_numpy(f)
+    assert np.array_equal(raw.bin6(f << 4, 4), want) and np.array_equal(raw.bin6(f, 0), want)
+    assert (raw.bin6(_frame(4095 << 4), 4) == 4095 * 36).all()
+    assert np.array_equal(raw.planes(f << 4, 4), raw.planes(f))
+
+
+def test_misaligned_frame_is_refused_not_shown():
+    rng = np.random.default_rng(4)
+    dark = np.clip(rng.normal(256.8, 8, (1520, 2028)), 0, 4095).astype(np.uint16)
+    for ok in (dark, _frame(4095), np.minimum(dark * 9, 4095)):
+        raw.check_level(raw.bin6_numpy(ok))
+    for bad in (dark << 4, np.minimum(dark.astype(np.uint32) * 40, 65535).astype(np.uint16), dark >> 4, _frame(0)):
+        with pytest.raises(ValueError):
+            raw.check_level(raw.bin6_numpy(bad))

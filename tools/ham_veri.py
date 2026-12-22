@@ -108,6 +108,7 @@ class Cam:
         self.cam.configure(self.cam.create_video_configuration(
             main={"size": (240, 240), "format": "YUV420"}, raw={"size": raw.SIZE, "format": "SBGGR12"},
             buffer_count=4, controls={"FrameDurationLimits": frame_limits(cfg)}))
+        self.shift = raw.shift_of(self.cam.camera_configuration()["raw"]["format"])
         self.cam.start()
 
     def set(self, exp, gain):
@@ -129,7 +130,7 @@ class Cam:
             req = self.cam.capture_request()
             try:
                 with self.map(req, "raw", write=False) as m:
-                    p = raw.planes(raw.as_bayer(m.array))
+                    p = raw.planes(raw.as_bayer(m.array), self.shift)
                 md = req.get_metadata()
             finally:
                 req.release()

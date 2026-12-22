@@ -6,6 +6,7 @@ Boylece Processor'in esikleri anlamini korur, ama deger 8 bite yuvarlanmaz ve si
 dusen gurultu kirpilmaz. 14 Ara 2026 olcumu: ince ayrintida sinyal/gurultu gucu ISP'nin 3.5-6 kati.
 """
 import ctypes
+import re
 
 import numpy as np
 
@@ -24,6 +25,23 @@ del _x
 _native = None
 
 
+def shift_of(fmt):
+    """ham akisin etkin bicimi -> 12 bitlik degeri bulmak icin saga kaydirma. Pi 4 ('SBGGR12') degeri oldugu gibi
+    verir, Pi 5 ('SBGGR16') 4 bit sola yaslar. Paketli ya da sikistirilmis bicim: ValueError"""
+    m = re.fullmatch(r"S(?:BGGR|RGGB|GBRG|GRBG)(12|16)", str(fmt))
+    if m is None:
+        raise ValueError(f"beklenmeyen ham bicim: {fmt!r}")
+    return int(m[1]) - 12
+
+
+def check_level(sums):
+    """6x6 toplamlar akla yakin mi: siyahin tabani 256 DN'dedir, 4095 DN'i hicbir sey gecemez. Hizasi yanlis okunan
+    kare hata vermeden duz yesil gorunur; ValueError onu ISP karesine dondurur"""
+    low, mean = float(sums.min()) / BIN ** 2, float(sums.mean()) / BIN ** 2
+    if low < BLACK - 56 or mean > WHITE:
+        raise ValueError(f"ham duzey akla yakin degil (en az {low:.0f}, ortalama {mean:.0f} DN): bit hizasi yanlis")
+
+
 def as_bayer(buf):
     """picamera2'nin uint8 tamponu -> uint16 kare; beklenen (paketsiz) duzende degilse ValueError"""
     if buf.dtype == np.uint8 and buf.ndim == 2 and buf.shape[1] % 2 == 0:
@@ -33,8 +51,8 @@ def as_bayer(buf):
     return buf
 
 
-def bin6_numpy(raw):
-    a = raw[TOP:TOP + BIN * N, LEFT:LEFT + BIN * N]
+def bin6_numpy(raw, shift=0):
+    a = raw[TOP:TOP + BIN * N, LEFT:LEFT + BIN * N] >> shift
     return a.reshape(N, BIN, BIN * N).sum(axis=1, dtype=np.uint32).reshape(N, N, BIN).sum(axis=2, dtype=np.uint32)
 
 
@@ -44,7 +62,7 @@ def load_native(log=print):
     try:
         from nvg import native
         fn = native.load("bin6").bin6
-        fn.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_int]
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         fn.restype = None
         _native = fn
     except Exception as e:
@@ -53,23 +71,23 @@ def load_native(log=print):
     return _native is not None
 
 
-def bin6(raw):
+def bin6(raw, shift=0):
     if _native is None:
-        return bin6_numpy(raw)
+        return bin6_numpy(raw, shift)
     a = raw[TOP:TOP + BIN * N, LEFT:LEFT + BIN * N]
     out = np.empty((N, N), np.uint32)
-    _native(a.ctypes.data, a.strides[0] // 2, out.ctypes.data, N)
+    _native(a.ctypes.data, a.strides[0] // 2, out.ctypes.data, N, shift)
     return out
 
 
 P_TOP, P_SHAPE = TOP % BIN, (252, 338)      # kayit: butun genislik; ortadaki 240x240 canli goruntuyle ayni alan
 
 
-def planes(raw):
+def planes(raw, shift=0):
     """4 Bayer konumu ayri ayri, 6x6 blokta 9'ar piksel toplami: kayipsiz uint16 (4, 252, 338).
     Egitim kaydi icin; canli goruntu bin6 kullanir."""
     h, w = P_SHAPE
-    a = raw[P_TOP:P_TOP + BIN * h, :BIN * w]
+    a = raw[P_TOP:P_TOP + BIN * h, :BIN * w] >> shift
     out = np.empty((4, h, w), np.uint16)
     for i in range(4):
         q = a[i // 2::2, i % 2::2]
@@ -125,13 +143,16 @@ def linear_dn(sums):
     return np.float32(sums) * np.float32(1 / BIN ** 2) - np.float32(DARK)
 
 
-def from_request(req, scale=1.0, linear=False):
-    """picamera2 istegi -> 240x240 float32: Y esdegeri ya da (linear) ham DN; tampon kopyalanmadan okunur"""
+def from_request(req, scale=1.0, linear=False, shift=0, check=False):
+    """picamera2 istegi -> 240x240 float32: Y esdegeri ya da (linear) ham DN; tampon kopyalanmadan okunur.
+    shift: shift_of(etkin bicim); check: duzey denetimi (kamera acilinca bir kez)"""
     try:
         from picamera2 import MappedArray
     except ImportError:                        # PC testleri
-        sums = bin6(as_bayer(req.make_array("raw")))
+        sums = bin6(as_bayer(req.make_array("raw")), shift)
     else:
         with MappedArray(req, "raw", write=False) as m:
-            sums = bin6(as_bayer(m.array))
+            sums = bin6(as_bayer(m.array), shift)
+    if check:
+        check_level(sums)
     return linear_dn(sums) if linear else to_y(sums, scale)
