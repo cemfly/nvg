@@ -274,28 +274,40 @@ static void fit(const float *m, const float *c, int n, int dy, int dx, float noi
     out[1] = (float)(st * s / sqrt(e));
 }
 
-/* 40x40 bolgelerin oyu: nvg.track.blocks (st = 2) + quality */
-enum { BL = 36 };
+/* 40x40 bolgelerin oyu: nvg.track.blocks + quality. Sablonun cift pikselleri ve karenin 4 fazi bir kez ayrilir:
+   ic dongu bitisik okur, vektorlesir */
+enum { BL = 36, H2 = N / 2, BW = H2 / 6 };
 typedef struct { float q, full, part[BL]; int yes, say; } Vote;
 static const float FADE[5] = {1, .7f, .5f, .35f, .25f};
-static void vote(const float *m, const float *c, int dy, int dx, const float *noise, Vote *v)
+static struct { float m[H2 * H2], c[4][H2 * H2], noise[BL]; } thin;
+static void set_thin(const float *m, const float *c, const float *var)
+{
+    memset(thin.noise, 0, sizeof thin.noise);
+    for (int y = 0; y < H2; y++)
+        for (int x = 0; x < H2; x++) {
+            const float *p = c + 2 * y * N + 2 * x;
+            thin.m[y * H2 + x] = m[2 * y * N + 2 * x];
+            thin.c[0][y * H2 + x] = p[0], thin.c[1][y * H2 + x] = p[1], thin.c[2][y * H2 + x] = p[N], thin.c[3][y * H2 + x] = p[N + 1];
+            thin.noise[y / BW * 6 + x / BW] += var[2 * y * N + 2 * x] / (BW * BW);
+        }
+}
+static void vote(int dy, int dx, Vote *v)
 {
     float e[BL] = {0}, s[BL] = {0}, own[BL], r, w[BL];
-    int k[BL] = {0}, y0 = MAX(-dy, 0), y1 = N - MAX(dy, 0), x0 = MAX(-dx, 0), x1 = N - MAX(dx, 0), top = 0;
-    for (int y = y0; y < y1; y += 2) {
-        const float *p = m + y * N, *q = c + (y + dy) * N + dx;
+    int k[BL] = {0}, py = dy & 1, px = dx & 1, oy = (dy - py) / 2, ox = (dx - px) / 2, top = 0;
+    int y0 = (MAX(-dy, 0) + 1) / 2, y1 = (N - MAX(dy, 0) + 1) / 2, x0 = (MAX(-dx, 0) + 1) / 2, x1 = (N - MAX(dx, 0) + 1) / 2;
+    for (int y = y0; y < y1; y++) {
+        const float *restrict p = thin.m + y * H2, *restrict q = thin.c[py * 2 + px] + (y + oy) * H2 + ox;
         for (int b = 0; b < 6; b++) {
-            int a = MAX(x0, b * 40), z = MIN(x1, b * 40 + 40), i = y / 40 * 6 + b;
-            a += (a - x0) & 1;                                              /* x0'dan baslayan 2 adimli izgara */
-            if (a >= z) continue;
+            int a = MAX(x0, b * BW), z = MIN(x1, b * BW + BW), i = y / BW * 6 + b;
             float es = 0, ss = 0;
-            for (int x = a; x < z; x += 2) es += p[x] * p[x], ss += p[x] * q[x];
-            e[i] += es, s[i] += ss, k[i] += (z - a + 1) / 2;
+            for (int x = a; x < z; x++) es += p[x] * p[x], ss += p[x] * q[x];
+            if (a < z) e[i] += es, s[i] += ss, k[i] += z - a;
         }
     }
     v->full = 0, v->q = -1e30f, v->yes = v->say = 0;
     for (int i = 0; i < BL; i++) {
-        own[i] = MAX(e[i] - noise[i] * k[i], 0.0f), r = own[i] / (e[i] + 1e-6f);
+        own[i] = MAX(e[i] - thin.noise[i] * k[i], 0.0f), r = own[i] / (e[i] + 1e-6f);
         w[i] = r * MIN(1.0f, 100 / MAX(r * own[i], 100.0f));
         v->full += .5f * w[i] * own[i];
     }
@@ -311,11 +323,11 @@ static void vote(const float *m, const float *c, int dy, int dx, const float *no
     }
 }
 /* tek kaymayi puanla, eskisinden iyiyse al */
-static void better(const float *m, const float *c, int y, int x, const float *noise, Vote *best, int *at)
+static void better(int y, int x, Vote *best, int *at)
 {
     Vote v;
     y = iclip(y, 8 - N, N - 8), x = iclip(x, 8 - N, N - 8);
-    vote(m, c, y, x, noise, &v);
+    vote(y, x, &v);
     if (v.q > best->q) *best = v, at[0] = y, at[1] = x;
 }
 
@@ -464,7 +476,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
 }
 
 /* nvg.track.Tracker.choose: kaba kayma -> at */
-static void choose(const float *m, const float *c, const float *noise, int gy, int gx, int *at)
+static void choose(const float *m, const float *c, int gy, int gx, int *at)
 {
     static const int cross[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     static float m2[120 * 120], c2[120 * 120], m4[3600], c4[3600];
@@ -472,10 +484,10 @@ static void choose(const float *m, const float *c, const float *noise, int gy, i
     Vote near = {.q = -1e30f}, ring = near, other = near;
     float z[D][D], f[2];
     int cand[5][2] = {{0, 0}}, far[2] = {0, 0}, mine = 0, theirs = 0;
-    for (int j = 0; j < 5; j++) better(m, c, gy + cross[j][0], gx + cross[j][1], noise, &near, at);
+    for (int j = 0; j < 5; j++) better(gy + cross[j][0], gx + cross[j][1], &near, at);
     if (near.q > .7f * near.full && near.say > 5) return;
     for (int y = -4; y < 5; y += 2)
-        for (int x = -4; x < 5; x += 2) better(m, c, gy + y, gx + x, noise, &ring, cand[1]);
+        for (int x = -4; x < 5; x += 2) better(gy + y, gx + x, &ring, cand[1]);
     half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
     for (int y = 0; y < D; y++)
         for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
@@ -494,7 +506,7 @@ static void choose(const float *m, const float *c, const float *noise, int gy, i
             }
     }
     for (int i = 0; i < 5; i++)
-        for (int j = 0; j < 5; j++) better(m, c, cand[i][0] + cross[j][0], cand[i][1] + cross[j][1], noise, &other, far);
+        for (int j = 0; j < 5; j++) better(cand[i][0] + cross[j][0], cand[i][1] + cross[j][1], &other, far);
     if (near.q >= other.q) return;
     for (int i = 0; i < BL; i++) mine += near.part[i] - other.part[i] > 3, theirs += near.part[i] - other.part[i] < -3;
     if (mine < MAX(5, .25f * (mine + theirs))) at[0] = far[0], at[1] = far[1];
@@ -505,14 +517,13 @@ static void choose(const float *m, const float *c, const float *noise, int gy, i
 API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
 {
     static float m[NN], c[NN];
-    float f[2], local[BL] = {0};
+    float f[2];
     int at[2] = {0, 0}, by, bx;
     band(mem, m), band(cur, c);
     double mean = 0;
     for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
-    for (int y = 0; y < N; y += 2)
-        for (int x = 0; x < N; x += 2) local[y / 40 * 6 + x / 40] += var[y * N + x] / 400;
-    choose(m, c, local, iclip((int)rintf(base[0] + st[0]), -MAXS, MAXS), iclip((int)rintf(base[1] + st[1]), -MAXS, MAXS), at);
+    set_thin(m, c, var);
+    choose(m, c, iclip((int)rintf(base[0] + st[0]), -MAXS, MAXS), iclip((int)rintf(base[1] + st[1]), -MAXS, MAXS), at);
     by = at[0], bx = at[1];
     float fy = (by - base[0]) * st[6], fx = (bx - base[1]) * st[6], gap = fy * fy + fx * fx - st[7] * st[7] - st[8] * st[8], add[2] = {0, 0};
     if (fabsf(gap) > 9) {                                                     /* bulanikliklari esitle */
@@ -530,7 +541,7 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     by = iclip((int)rintf(pose[0]), -MAXS, MAXS), bx = iclip((int)rintf(pose[1]), -MAXS, MAXS);
     fit(m, c, N, by, bx, (float)(mean / NN), 1, f);
     Vote v;
-    vote(m, c, by, bx, local, &v);
+    vote(by, bx, &v);
     st[3] = f[0], st[4] = f[1];
     int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS;
     for (int i = 2; i < 6; i++) sane &= fabsf(pose[i]) < .15f;

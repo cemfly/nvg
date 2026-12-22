@@ -11,6 +11,7 @@ import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
+from itertools import takewhile
 from pathlib import Path
 
 for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
@@ -37,7 +38,7 @@ DEG = 240 / 43.0
 READOUT = .018                              # IMX477 2028x1520: ortadaki 1440 satirin okunma suresi (sn)
 CASES = {"durus": (0, 1), "5": (5, 1), "15": (15, 1), "yuruyus": ("walk", 1), "ani": ("glance", 1), "durus/4": (0, .25), "5/4": (5, .25), "15/4": (15, .25)}
 BASE = "294K cihaz"
-KEEP = HOME / "runs/sinav_temel_5.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
+KEEP = HOME / "runs/sinav_temel_6.json"     # degismeyen 294K sonuclari; kare ya da olcut degisirse numarayi artir
 MASK = pl.circle_mask()
 MASK[:26] = MASK[-26:] = MASK[:, :26] = MASK[:, -26:] = False
 _Y, _X = np.mgrid[:240, :240].astype(np.float32) - 119.5
@@ -286,6 +287,29 @@ def run_walker(a):
     return "walker", f"{name}x{gain}", model, float(np.median(got))
 
 
+def run_close(a):
+    """onunden, sahneden 3 kat parlak ve dokulu biri geciyor (96 piksel, karede 4): arka planin puani, ayni kareler
+    kimse yokken alinan puana oran. Izleyici kisiyi izlerse arka plan bulanir (22 Ara 2026'ya kadar oyleydi: 0.1-0.3)"""
+    name, model = a
+    mean, unit = scene(name)
+    big, cloth = np.float32(np.pad(mean, 360, mode="reflect")), scene("002")[0]
+    cloth = np.pad(cloth / np.median(cloth[60:180, 60:180]), 200, mode="reflect") * float(np.median(mean)) * 3
+    (k, q), wide, got = C.noise(), 96, []
+    on, off, x = make(model), make(model), np.arange(240)
+    for i in range(64):
+        t, left = i / 15, 4 * (i - 20) - 96
+        s = sum(view(big, camera(t + .066 * u, 0)) for u in (.1, .5, .9)) / 3
+        p, at = s.copy(), (x >= left) & (x < left + wide)
+        p[40:, at] = cloth[240:440, 260 + x[at] - left]
+        n = unit[(i * 7) % 120]
+        o, z = (f(np.float32(v + n * np.sqrt(k * np.maximum(v, 0) + q * q)), 1.0) for f, v in ((on, p), (off, s)))
+        if i > 28:
+            ref, m = view(big, camera(t + .033, 0)), MASK & (np.abs(x - left - wide / 2) > wide / 2 + 12)
+            got.append((score(o, ref, m), score(z, ref, m)))
+    u, v = np.median(np.array(got), axis=0)
+    return "close", name, model, float(u / v)
+
+
 def to_onnx(p):
     """egitim ciktisi (.pt) -> yanina ayni adla .onnx"""
     if not str(p).endswith(".pt"):
@@ -323,16 +347,17 @@ def run_replay(a):
 def main():
     args = sys.argv[1:]
     quick = "--quick" in args
-    nets = [a for a in args[args.index("--net") + 1:] if not a.startswith("--")] if "--net" in args else []
+    nets = list(takewhile(lambda a: not a.startswith("--"), args[args.index("--net") + 1:])) if "--net" in args else []
     models = [BASE, "cekirdek", *[to_onnx(n) for n in nets]]
     sc = QUICK if quick else SCENES
     unit = scene("017")[1]
-    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}, "replay": {}}
+    t, res = time.time(), {"clean": {}, "target": {}, "walker": {}, "close": {}, "replay": {}}
     kept = json.loads(KEEP.read_text(encoding="utf-8")) if KEEP.exists() else {}
     run = models if not kept else models[1:]
     jobs = [(run_clean, (s, c, run)) for s in (sc if kept else SCENES) for c in CASES]
     jobs += [(run_targets, (m, bg, unit)) for m in run for bg in (3, 30, 100)]
     jobs += [(run_walker, (s, m, g)) for m in run for s, g in (("006", 1), ("018", 1), ("018", 5))]
+    jobs += [(run_close, (s, m)) for m in run for s in ("006", "017", "018")]
     jobs += [(run_replay, (s, run)) for s in REPLAY]
     with ProcessPoolExecutor(min(16, max(2, (os.cpu_count() or 4) - 6))) as ex:
         for f in [ex.submit(*j) for j in jobs]:
@@ -344,13 +369,14 @@ def main():
     if not kept:
         kept = {"clean": {s: {c: v[BASE] for c, v in d.items()} for s, d in res["clean"].items()},
                 "target": {str(b): v for b, v in res["target"][BASE].items()}, "walker": {s: d[BASE] for s, d in res["walker"].items()},
+                "close": {s: d[BASE] for s, d in res["close"].items()},
                 "replay": {s: d[BASE] for s, d in res["replay"].items()}}
         KEEP.write_text(json.dumps(kept), encoding="utf-8")
     for s in sc:
         for c in CASES:
             res["clean"][s][c][BASE] = kept["clean"][s][c]
     res["target"][BASE] = {int(b): v for b, v in kept["target"].items()}
-    for k in ("walker", "replay"):
+    for k in ("walker", "close", "replay"):
         for s, v in kept[k].items():
             res[k][s][BASE] = v
     report(res, models, sc)
@@ -380,6 +406,7 @@ def report(res, models, sc):
             print(f"{short[m]:24} {bg:>3} DN  " + "  ".join("%.2f|%.2f" % tuple(r[f"yuruyen {v}"]) for v in (.5, 1, 2)) + "     " +
                   "|".join(f"{x:.2f}" for x in r["duran 1 sn"]) + "   " + "|".join(f"{x:.2f}" for x in r["hayalet 1 sn"]) + (f"   leke {r['leke']:.3f} DN" if bg == 3 else ""))
     print("\ngercek sahnede yuruyen insan (izleyici acik, 2.5 gurultu): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['walker'][s][m]:.2f}" for s in res["walker"]) for m in models))
+    print("yakindan biri gecerken arka plan (1 = kimse yokmus gibi): " + " | ".join(f"{short[m]} " + " ".join(f"{s}:{res['close'][s][m]:.2f}" for s in res["close"]) for m in models))
     print("\ngercek kayit oynatma (benzetim yok, kamera sabit): puan / ekran titremesi (log %)")
     print(" " * 24 + "".join(f"{s:>12}" for s in REPLAY))
     for m in models:

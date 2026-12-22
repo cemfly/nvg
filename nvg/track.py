@@ -128,9 +128,10 @@ def fit(tmpl, cur, dy, dx, noise=0.0, st=2):
     return s / max(e - noise * m.size, 0.05 * e), st * s / e ** 0.5
 
 
-def blocks(tmpl, cur, dy, dx, noise, st=2):
-    """40x40 bolge basina (36): sablonun gurultusuz enerjisi, uyusma toplami, ham enerji"""
-    y, x = np.arange(max(-dy, 0), 240 - max(dy, 0), st), np.arange(max(-dx, 0), 240 - max(dx, 0), st)
+def blocks(tmpl, cur, dy, dx, noise):
+    """40x40 bolge basina (36): sablonun gurultusuz enerjisi, uyusma toplami, ham enerji. Sablonun cift satir ve
+    sutunlari kullanilir (C yolu bunlari bir kez ayirip bitisik okur)"""
+    y, x = (np.arange(max(-d, 0) + (max(-d, 0) & 1), 240 - max(d, 0), 2) for d in (dy, dx))
     m, c = tmpl[np.ix_(y, x)], cur[np.ix_(y + dy, x + dx)]
     b = ((y // 40 * 6)[:, None] + x // 40).ravel()
     e, s, k = (np.bincount(b, v.ravel(), 36) for v in (m * m, m * c, np.ones_like(m)))
