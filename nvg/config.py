@@ -87,6 +87,8 @@ class Config:
     preview_port: int = 8000
     record_sec: float = 0.0        # >0: bu kadar saniyede bir ekran goruntusu + durum ~/nvg_kayit/
     status_every: int = 40         # durum satiri kac karede bir
+    measure: float = 0.0           # >0: bu kadar saniye olcer (nvg/measure.py), ~/nvg_olcum/ altina yazar ve cikar
+    tape: float = 0.0              # >0: bu kadar saniyelik ham kareyi ~/nvg_olcum/<no>/ham.npz'ye alir ve cikar (tools/kiyas.py)
 
     def path(self, p):
         """goreli yollari proje kokune gore cozer"""

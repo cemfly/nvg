@@ -144,14 +144,16 @@ class DisplayWriter(threading.Thread):
         super().__init__(daemon=True, name="ekran")
         self.lcd = lcd
         self.error = None
-        self.frames = 0
-        self._buf = None
+        self.frames = self.replaced = 0          # yazilan; yazilamadan yerine yenisi gelen
+        self.on_shown = None                     # olcumde: f(kare no, yazma basi, sonu)
+        self._buf = self._tag = None
         self._stopping = False
         self._cv = threading.Condition()
 
-    def submit(self, buf):
+    def submit(self, buf, tag=None):
         with self._cv:
-            self._buf = buf
+            self.replaced += self._buf is not None
+            self._buf, self._tag = buf, tag
             self._cv.notify()
 
     def run(self):
@@ -161,10 +163,13 @@ class DisplayWriter(threading.Thread):
                     self._cv.wait(0.5)
                 if self._stopping:
                     return
-                buf, self._buf = self._buf, None
+                buf, tag, self._buf = self._buf, self._tag, None
             try:
+                t = time.monotonic()
                 self.lcd.frame(buf)
                 self.frames += 1
+                if self.on_shown is not None and tag is not None:
+                    self.on_shown(tag, t, time.monotonic())
             except Exception as e:               # ana dongu bunu gorur ve programi yeniden baslatir
                 self.error = e
                 return

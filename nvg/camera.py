@@ -1,5 +1,6 @@
 """Raspberry Pi HQ kamera (IMX477): AE tablosu genisletme, kare kirpma, zaman asimli kare okuma."""
 import os
+import time
 
 os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:ERROR")
 
@@ -60,6 +61,7 @@ class FrameSource:
         self._long = None              # duragandaki son pozlama x kazanc
         self._settle = 0               # hareket bitti, uzun pozlama henuz gelmedi: kalan kare hakki
         self.shift, self._check = 0, True                      # ham degerin bit hizasi; ilk karede duzey denetlenir
+        self.t_got = self.t_ready = 0.0                        # son karenin alindigi ve 240x240'a indigi an (monotonic)
         if self.raw_on:
             rawmod.load_native(log)
 
@@ -181,6 +183,7 @@ class FrameSource:
             req = self.cam.wait(job)
         if req is None:
             raise TimeoutError("kameradan kare gelmedi")
+        self.t_got = time.monotonic()
         try:
             md = req.get_metadata()
             self._exp, self._gain = md.get("ExposureTime", 0), md.get("AnalogueGain", 1.0)
@@ -196,6 +199,7 @@ class FrameSource:
                 y = req.make_array("main")[:H, :W].copy()   # YUV420'nin Y duzlemi (satir adimi dolgulu)
         finally:
             req.release()
+        self.t_ready = time.monotonic()
         return y, md
 
     def close(self):

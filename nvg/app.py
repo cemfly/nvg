@@ -90,6 +90,16 @@ def main(argv=None):
         except Exception as e:
             log(f"kayit baslatilamadi: {e}")
 
+    meter = tape = None
+    if cfg.measure > 0 or cfg.tape > 0:
+        from nvg import measure
+        meter = measure.Meter(cfg.measure or cfg.tape, Path.home() / "nvg_olcum", {"fps": cfg.fps, "min_fps": cfg.min_fps, "spi_hz": cfg.spi_hz,
+                              "hat": "0.6" if engine is not None else "0.5" if memory is not None else "klasik", "ag": bool(getattr(engine, "net", None))})
+        writer.on_shown = meter.shown
+        if cfg.tape > 0:
+            tape = measure.Tape(cfg.tape, meter.dir / "ham.npz")
+        log(f"olcum: {meter.dir}")
+
     src = FrameSource(cfg, log)
     src.linear = engine is not None
     n, fails, code = 0, 0, 0
@@ -101,6 +111,9 @@ def main(argv=None):
         while not stop.is_set():
             if writer.error is not None:
                 raise RuntimeError(f"ekran hatasi: {writer.error}")
+            if meter is not None and (meter if tape is None else tape).over():
+                break
+            t_wait = time.monotonic()
             try:
                 if not src.is_open:
                     src.open()
@@ -120,6 +133,8 @@ def main(argv=None):
             dt = min(1.0, ts - t_prev) if 0 < t_prev < ts else 1 / cfg.min_fps
             t_prev = ts
             now = engine if engine is not None and src.raw_on else proc
+            if tape is not None and src.raw_on and src.linear:
+                tape.offer(y, md)
             if now is engine:
                 try:
                     idx = engine.process(y, md.get("ExposureTime"), md.get("AnalogueGain"), dt, md.get("FrameDuration"))
@@ -130,6 +145,7 @@ def main(argv=None):
                     y = np.float32(tone(y * src.scale))
             if now is proc:
                 idx = proc.process(y, dt, src.scale)
+            t_done = time.monotonic()
             src.set_long(getattr(now, "long", False))
             src.set_motion(now.short)
             if cfg.rotate:
@@ -137,7 +153,9 @@ def main(argv=None):
             frame = now.lut565[idx]
             if overlay is not None:
                 overlay.draw(frame, osd_text(now.mode, fps_now))
-            writer.submit(frame)
+            writer.submit(frame, n)
+            if meter is not None:
+                meter.frame(n, md, (t_wait, src.t_got, src.t_ready, t_done, time.monotonic()), now)
             n += 1
             if preview is not None and n % 3 == 0:
                 preview.rgb = now.lut_rgb[idx]
@@ -161,6 +179,10 @@ def main(argv=None):
         src.close()
         writer.stop()
         lcd.close()
+        if meter is not None:
+            if tape is not None:
+                log(f"ham kayit: {tape.save()} kare, {tape.path}")
+            meter.finish(writer.replaced, log)
         if recorder is not None:
             recorder.close()
     return code
