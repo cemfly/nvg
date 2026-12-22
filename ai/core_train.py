@@ -177,6 +177,11 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
     warm = sim.p(.55, b, 1, 1, 1)                                                               # kalani yeni sahne: ani donusten sonra
     mem = torch.where(warm, T.vst(clean[:, 0, None], K, R) + v0.sqrt() * sim.z(*cur.shape), mem)
     var = torch.where(warm, v0, var)
+    # izleyicinin hatasi (px): ayrintili sahnede 0.01-0.1, ayrintisizda buyur. 22 Ara 2026, olculen: 0.04 (yururken 0.11,
+    # ceyrek isikta 0.2'ye kadar). Once her sahnede 0.4'e kadar hata veriliyordu; ag sabit goruntude bile kenarlarda
+    # hafizaya guvenmeyip gurultu geciriyordu
+    grad = (T.vst(clean[:, 0, None], K, R).diff(dim=3) ** 2).mean((1, 2, 3)).sqrt()
+    miss = torch.sqrt(sim.lu(.01, .1, b) ** 2 + (.005 / grad.clamp(min=.01)) ** 2).clamp(max=.4)[:, None]
     outs, tgts = [], []
     for j in range(1, t):
         K0, R0, (K, R) = K, R, par(j)
@@ -185,8 +190,8 @@ def unroll(net, x, k, r, a, d, speed, sim, clean, train=True):
         var = var * (K0 * pos + R0 ** 2) / (K * pos + R ** 2)
         mem = T.vst(lin, K, R)
         u = relpose(ga, gd, a[:, j], d[:, j])
-        err = torch.cat([sim.z(b, 2) * sim.lu(.02, .4, b, 1), sim.z(b, 2) * .0006], 1)
-        err[:, :2] += sim.z(b, 2) * 1.2 * sim.p(.02, b, 1)                                      # arada bir yanlis hizalama
+        err = torch.cat([sim.z(b, 2) * miss, sim.z(b, 2) * miss * .006], 1)
+        err[:, :2] += sim.z(b, 2) * (8 * miss).clamp(max=1.2) * sim.p(.01, b, 1)                # arada bir yanlis hizalama
         n = (u[:, :2] + err[:, :2]).round()
         gd = gd - ga * torch.complex(n[:, 1], n[:, 0])
         u = relpose(ga, gd, a[:, j], d[:, j]) + err
