@@ -292,3 +292,20 @@ def test_wide_resample():
         p = track.pose6(*p)
         fast._lib.nvg_resample_wide(a, o, np.float32(p))
         _near(o, track.resample(a, *p), 5e-3, share=1e-4)
+
+
+def test_single_lamp_in_the_dark_is_followed():
+    """zifiri karanlikta tek lamba (gercek kayit 010). 22 Ara 2026'ya kadar puan karenin kendi parlakligini saymiyordu:
+    lambayi pencereye daha cok sokan yanlis kayma kazaniyor, sablonun gurultusu da ince olcumu yerinde tutuyordu.
+    En buyuk hata eskiden 7-23 pikseldi, simdi 1-2"""
+    y, x = np.mgrid[:620, :620]
+    d, (k, r) = np.hypot((y - 200) / 1.8, x - 300), C.noise(scale=2.0)
+    big = _scene(620) * .01 + np.float32(np.where(d < 9, 1500 + 60 * (x % 7), 0) + 12 / (1 + (d / 14) ** 2))
+    for seed in range(4):
+        rng, c, at, err = np.random.default_rng(seed), fast.FastCore(TABLE), np.zeros(2), []
+        for i in range(70):
+            p = np.array([3 * np.sin(.21 * i), 70 * np.sin(.05 * max(0, i - 15)) + 1.5 * np.sin(.9 * i)])
+            c.step(_noisy(np.maximum(_look(big, *p), 0), rng, k, r), k, r)
+            at += c.tracker.vel                                         # kamera saga: icerik sola
+            err.append(np.hypot(*(at + p)))
+        assert np.max(err) < 4 and np.median(err) < 2, (seed, np.round(err, 1))

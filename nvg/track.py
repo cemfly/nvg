@@ -129,13 +129,13 @@ def fit(tmpl, cur, dy, dx, noise=0.0):
 
 
 def blocks(tmpl, cur, dy, dx, noise):
-    """40x40 bolge basina (36): sablonun gurultusuz enerjisi, uyusma toplami, ham enerji. Sablonun cift satir ve
-    sutunlari kullanilir (C yolu bunlari bir kez ayirip bitisik okur)"""
+    """40x40 bolge basina (36): sablonun gurultusuz enerjisi, uyusma toplami, ham enerji, karenin gurultusuz enerjisi.
+    Sablonun cift satir ve sutunlari kullanilir (C yolu bunlari bir kez ayirip bitisik okur)"""
     y, x = (np.arange(max(-d, 0) + (max(-d, 0) & 1), 240 - max(d, 0), 2) for d in (dy, dx))
     m, c = tmpl[np.ix_(y, x)], cur[np.ix_(y + dy, x + dx)]
     b = ((y // 40 * 6)[:, None] + x // 40).ravel()
-    e, s, k = (np.bincount(b, v.ravel(), 36) for v in (m * m, m * c, np.ones_like(m)))
-    return np.maximum(e - noise * k, 0), s, e
+    e, s, seen, k = (np.bincount(b, v.ravel(), 36) for v in (m * m, m * c, c * c, np.ones_like(m)))
+    return np.maximum(e - noise * k, 0), s, e, seen - k
 
 
 def block_noise(var):
@@ -143,13 +143,15 @@ def block_noise(var):
     return var[::2, ::2].reshape(6, 20, 6, 20).mean(axis=(1, 3), dtype=np.float64).ravel()
 
 
-def quality(own, s, e):
+def quality(own, s, e, seen):
     """kaymanin puani: 'burada ayni sey var' ile 'ilgisiz' arasindaki olabilirlik farki, bolge basina sinirli.
-    Doner: puan, erisilebilecek en buyuk puan, uyusan ve soz sahibi bolge sayisi, bolgelerin puani"""
+    Karede sablonun aciklamadigi parlaklik (seen > own) puani dusurur. 22 Ara 2026'ya kadar dusurmuyordu: karanlikta
+    tek lamba varken lambayi pencereye daha cok sokan yanlis kayma dogrudan yuksek puan aliyor, izleyici 3-30 piksel
+    kaciyordu (sahne 010). Doner: puan, erisilebilecek en buyuk puan, uyusan ve soz sahibi bolge sayisi, bolgelerin puani"""
     r = own / (e + 1e-6)                                                     # sablon gurultuluyse sozu o kadar az
     w = r * np.minimum(1, CAP / np.maximum(r * own, CAP))
     f = np.array(FADE)[:, None]
-    q = np.maximum(w * f * (s - f * own / 2), -FLOOR)
+    q = np.maximum(w * (f * s - np.maximum(f * f * own, seen) / 2), -FLOOR)
     i = int(np.argmax(q.sum(axis=1)))
     say = own * own > 25 * (e + 1e-6)
     yes = say & (s > .6 * FADE[i] * own) & (s * s > 9 * e)
@@ -225,9 +227,12 @@ def refine(m, c, var, pose, pred, jerk, soft=(0.0, 0.0), sharp=False):
             wt = (ok / (noise * (1 + z2 / 9.0) ** 2)).ravel()
             part = lambda v: v.reshape(-1, 6, n // 6, 6, n // 6).sum(axis=(2, 4), dtype=np.float64).reshape(-1, 36)      # noqa: B023, E731
             H = np.stack([part(a * wt * A) for a in A]).transpose(2, 0, 1)                      # (36, 4, 4)
+            # sablonun gurultusu da egim gibi gorunur ve 'kayma yok' der: bolgenin sozu gercek ayrinti payi kadar
+            real = 1 - part(wt * vs[lev].ravel())[0] * (1 if lev else 2 / 27) / np.maximum(H[:, 0, 0] + H[:, 1, 1], 1e-9)
+            real = np.maximum(real, 0)
             off = np.float64([(dy - pred[0]) / k, (dx - pred[1]) / k, (lin[0] - lin[2]) / 2 - (pred[2] - pred[4]) / 2,
                               (lin[1] + lin[3]) / 2 - (pred[3] + pred[5]) / 2])
-            d, H = common(H, part(A * wt * e.ravel()).T, prior, off, k)
+            d, H = common(H * real[:, None, None] ** 2, part(A * wt * e.ravel()).T * real[:, None], prior, off, k)
             info = H[0, 0], H[1, 1]
             d[:2] = np.clip(d[:2], -2, 2)
             dy, dx = dy + k * d[0], dx + k * d[1]

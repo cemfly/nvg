@@ -337,16 +337,16 @@ static void set_thin(const float *m, const float *c, const float *var)
 }
 static void vote(int dy, int dx, Vote *v)
 {
-    float e[BL] = {0}, s[BL] = {0}, own[BL], r, w[BL];
+    float e[BL] = {0}, s[BL] = {0}, c[BL] = {0}, own[BL], r, w[BL];
     int k[BL] = {0}, py = dy & 1, px = dx & 1, oy = (dy - py) / 2, ox = (dx - px) / 2, top = 0;
     int y0 = (MAX(-dy, 0) + 1) / 2, y1 = (N - MAX(dy, 0) + 1) / 2, x0 = (MAX(-dx, 0) + 1) / 2, x1 = (N - MAX(dx, 0) + 1) / 2;
     for (int y = y0; y < y1; y++) {
         const float *restrict p = thin.m + y * H2, *restrict q = thin.c[py * 2 + px] + (y + oy) * H2 + ox;
         for (int b = 0; b < 6; b++) {
             int a = MAX(x0, b * BW), z = MIN(x1, b * BW + BW), i = y / BW * 6 + b;
-            float es = 0, ss = 0;
-            for (int x = a; x < z; x++) es += p[x] * p[x], ss += p[x] * q[x];
-            if (a < z) e[i] += es, s[i] += ss, k[i] += z - a;
+            float es = 0, ss = 0, cs = 0;
+            for (int x = a; x < z; x++) es += p[x] * p[x], ss += p[x] * q[x], cs += q[x] * q[x];
+            if (a < z) e[i] += es, s[i] += ss, c[i] += cs, k[i] += z - a;
         }
     }
     v->full = 0, v->q = -1e30f, v->yes = v->say = 0;
@@ -354,14 +354,15 @@ static void vote(int dy, int dx, Vote *v)
         own[i] = MAX(e[i] - thin.noise[i] * k[i], 0.0f), r = own[i] / (e[i] + 1e-6f);
         w[i] = r * MIN(1.0f, 100 / MAX(r * own[i], 100.0f));
         v->full += .5f * w[i] * own[i];
+        c[i] -= k[i];                                   /* karenin gurultusuz enerjisi */
     }
     for (int f = 0; f < 5; f++) {
         float q = 0;
-        for (int i = 0; i < BL; i++) q += MAX(w[i] * FADE[f] * (s[i] - FADE[f] * own[i] / 2), -8.0f);
+        for (int i = 0; i < BL; i++) q += MAX(w[i] * (FADE[f] * s[i] - .5f * MAX(FADE[f] * FADE[f] * own[i], c[i])), -8.0f);
         if (q > v->q) v->q = q, top = f;
     }
     for (int i = 0; i < BL; i++) {
-        v->part[i] = MAX(w[i] * FADE[top] * (s[i] - FADE[top] * own[i] / 2), -8.0f);
+        v->part[i] = MAX(w[i] * (FADE[top] * s[i] - .5f * MAX(FADE[top] * FADE[top] * own[i], c[i])), -8.0f);
         int say = own[i] * own[i] > 25 * (e[i] + 1e-6f);
         v->say += say, v->yes += say && s[i] > .6f * FADE[top] * own[i] && s[i] * s[i] > 9 * e[i];
     }
@@ -485,7 +486,7 @@ static void refine(const float *m, const float *c, const float *var, float *pose
             SPLIT(omp parallel for simd schedule(static) if (n >= 120))
             for (int i = 0; i < n * n; i++) e[i] -= t[i];
             box(e, z, n, n, 3);
-            double S[BL][14] = {{0}}, d[4];
+            double S[BL][14] = {{0}}, V[BL] = {0}, d[4];
             BANDS(n)
             for (int y = 0; y < n; y++) {
                 float wr[N];
@@ -499,17 +500,22 @@ static void refine(const float *m, const float *c, const float *var, float *pose
                     wr[x] = over <= 0 ? 1.0f / (q * i * i) : 0.0f;
                 }
                 for (int g6 = 0, w6 = n / 6; g6 < 6; g6++) {
-                    float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0, s9 = 0, sa = 0, sb = 0, sc = 0, sd = 0;
+                    float sv = 0, s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0, s9 = 0, sa = 0, sb = 0, sc = 0, sd = 0;
                     for (int x = g6 * w6; x < g6 * w6 + w6; x++) {
                         float A = py[x], B = px[x], C = A * X[x] - B * Y, D = A * Y + B * X[x], w = wr[x];
                         float wA = w * A, wB = w * B, wC = w * C, wD = w * D, f = pe[x];
                         s0 += wA * A, s1 += wA * B, s2 += wA * C, s3 += wA * D, s4 += wB * B, s5 += wB * C, s6 += wB * D;
-                        s7 += wC * C, s8 += wC * D, s9 += wD * D, sa += wA * f, sb += wB * f, sc += wC * f, sd += wD * f;
+                        s7 += wC * C, s8 += wC * D, s9 += wD * D, sa += wA * f, sb += wB * f, sc += wC * f, sd += wD * f, sv += w * pv[x];
                     }
                     float a[14] = {s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, sa, sb, sc, sd};
                     double *o = S[y / w6 * 6 + g6];
                     for (int i = 0; i < 14; i++) o[i] += a[i];
+                    V[y / w6 * 6 + g6] += sv;
                 }
+            }
+            for (int i = 0; i < BL; i++) {              /* sablonun gurultusu egim gibi gorunur, 'kayma yok' der */
+                double r = MAX(1 - (lev ? 1.0 : 2 / 27.0) * V[i] / MAX(S[i][0] + S[i][4], 1e-9), 0);
+                for (int j = 0; j < 14; j++) S[i][j] *= j < 10 ? r * r : r;
             }
             double w[4] = {k / jerk * k / jerk, k / jerk * k / jerk, TURN_W, ZOOM_W};
             double off[4] = {(at[0] - pred[0]) / k, (at[1] - pred[1]) / k, (at[2] - at[4]) / 2 - (pred[2] - pred[4]) / 2,
