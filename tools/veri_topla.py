@@ -2,7 +2,7 @@
 """Egitim/test verisi: sabit sahnede farkli karanlik seviyelerinde 240x240 Y kare yiginlari.
 
 Kamera sabit dursun (masada). Once calisan nvg'yi durdur:
-  touch ~/nvg_dur; pkill -f nvg_v03.py; pkill -f nvg_v02.py
+  touch ~/nvg_dur; pkill -f nvg_v03.py
 Kullanim (~/nvg klasorunde):
   python3 tools/veri_topla.py          # isikli ortamda: 22x kazanc + kisa pozlama ile karanlik taklidi
   python3 tools/veri_topla.py --gece   # gercek karanlikta: otomatik pozlama, o anki isik
