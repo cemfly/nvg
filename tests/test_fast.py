@@ -1,0 +1,130 @@
+"""C cekirdegi numpy referansiyla ayni mi? Derleyici yoksa atlanir (Pi'de gcc; PC'de NVG_CC)."""
+import time
+
+import numpy as np
+import pytest
+
+from nvg import core as C
+from nvg import fast, track
+from nvg.config import ROOT
+from nvg.net import Net, planes
+from nvg.memory import unshuffle
+from nvg.pipeline import row_fix, shift_fill
+from tests.test_core import _look, _noisy, _scene
+
+try:
+    fast.load()
+except Exception as e:
+    pytest.skip(f"C derlenemedi: {e}", allow_module_level=True)
+TABLE = C.load_table(ROOT / "models/nvg_tablo.npz")
+K, R = C.noise()
+
+
+def _state(seed=0, n=8):
+    """birkac kare calismis cekirdek + yeni kare (VST)"""
+    rng, big = np.random.default_rng(seed), _scene()
+    c = C.Core(TABLE)
+    for i in range(n):
+        c.step(_noisy(_look(big, .8 * i, -1.7 * i), rng))
+    return c, C.vst(_noisy(_look(big, .8 * n + .3, -1.7 * n, .003), rng), K, R)
+
+
+def _near(a, b, tol, share=0.0):
+    d = np.abs(np.asarray(a, np.float64) - b)
+    assert np.quantile(d, 1 - share) < tol, (d.max(), np.quantile(d, 1 - share))
+
+
+def test_basic_maps():
+    s = np.float32(np.random.default_rng(1).gamma(.6, 40, (240, 240)) - 4)
+    v, o = fast.new(), fast.new()
+    fast._lib.nvg_vst(s, v, K, R)
+    _near(v, C.vst(s, K, R), 1e-3)
+    fast._lib.nvg_unvst(v, o, K, R)
+    _near(o, C.unvst(v, K, R), 2e-2)
+    _near(fast.row_fix(s), row_fix(s), 1e-3)
+
+
+def test_resample_shift_fresh():
+    a, b = np.random.default_rng(2).normal(0, 3, (2, 240, 240)).astype(np.float32)
+    for p in ((.3, -.45, 0, 0), (-3.7, 12.2, .02, -.01), (55.1, -48.9, -.05, .03), (0, 0, .004, 0)):
+        o = fast.new()
+        fast._lib.nvg_resample(a, o, np.float32(p))
+        _near(o, track.resample(a, *p), 4e-3, share=1e-4)
+    for dy, dx in ((0, 0), (3, -5), (-7, 2), (60, 60), (-60, 0)):
+        x, f = a.copy(), np.zeros((240, 240), np.uint8)
+        fast._lib.nvg_shift(x, dy, dx, b.ctypes.data, 0.0)
+        fast._lib.nvg_fresh(f, dy, dx)
+        assert np.array_equal(x, shift_fill(a, dy, dx, b))
+        assert np.array_equal(f > 0, shift_fill(np.zeros_like(a), dy, dx, np.ones_like(a)) > 0)
+        x = a.copy()
+        fast._lib.nvg_shift(x, dy, dx, None, 1.0)
+        assert np.array_equal(x, shift_fill(a, dy, dx, np.ones_like(a)))
+
+
+def test_tracker_same_pose():
+    big, rng = _scene(), np.random.default_rng(3)
+    m = np.float32(C.vst(_look(big, 0, 0), K, R) + rng.normal(0, .2, (240, 240)))
+    v = np.full_like(m, .04)
+    for y, x, th, zm in ((0, 0, 0, 0), (2.3, -9.6, .01, 0), (-31.4, 22.2, -.004, .006), (.4, .1, 0, -.004)):
+        c = C.vst(_noisy(_look(big, y, x, th, zm), rng), K, R)
+        a, b = track.Tracker(), fast.FastTracker()
+        p, q = a.find(m, c, v), b.find(m, c, v)
+        assert np.abs(np.array(p) - q)[:2].max() < .02 and np.abs(np.array(p) - q)[2:].max() < 2e-4
+        assert a.lost == b.lost == 0 and abs(a.score - b.score) < .01
+
+
+def test_gate_planes_fuse():
+    c, cur = _state()
+    rng = np.random.default_rng(4)
+    g0, g1 = C.gate(cur, c.mem, c.var, 2 * R / K, 1.3), fast.new()
+    mem, var, hold = (np.ascontiguousarray(a) for a in (c.mem, c.var, c.hold))
+    fast._lib.nvg_gate(cur, mem, var, 2 * R / K, 1.3, C.LEVEL, C.SLOPE, g1)
+    _near(g1, g0, 2e-3, share=1e-4)
+    hid, inp = np.float32(rng.uniform(-1, 1, (2, 240, 240))), fast.new(1, 32, 120, 120)
+    fast._lib.nvg_planes(cur, mem, var, g1, hold, hid, C.PERSIST, inp)
+    _near(inp, unshuffle(planes(cur, mem, var, g1, hold, hid)), 2e-3)
+    o = np.float32(np.tanh(rng.normal(0, .6, (1, 20, 120, 120))))
+    want = Net(lambda _: o)(cur, mem, var, g1, hold, hid)
+    got = [fast.new(), fast.new(), fast.new(), fast.new(2, 240, 240)]
+    fast._lib.nvg_unplanes(o, fast.DEAD, fast.LEAK, *got)
+    for a, b in zip(got, want):
+        _near(a, b, 1e-5)
+    f, nv, m2, v2, h2 = C.fuse(cur, mem, var, hold, g1, *want[:2])
+    sg = np.sqrt(nv)
+    f = f + sg * np.clip(want[2] - C.lut_correction(f, sg, TABLE), -C.R_MAX, C.R_MAX)
+    m, v, h, out, sig = mem.copy(), var.copy(), hold.copy(), fast.new(), fast.new()
+    par = np.float32([C.MIN_WEIGHT, C.PERSIST, C.PERSIST_G, C.ADOPT, C.R_MAX])
+    fast._lib.nvg_fuse(cur, m, v, h, g1, *got[:3], np.zeros((240, 240), np.uint8), TABLE, C.LUT_SIZE, par, out, sig)
+    _near(m, m2, 1e-3), _near(v, v2, 1e-5), _near(sig, sg, 1e-5)
+    assert np.array_equal(h, h2)
+    _near(out, f, 2e-3, share=1e-3)                        # tablo hucre sinirinda yuvarlama
+
+
+@pytest.mark.parametrize("net", [False, True])
+def test_long_run_matches_numpy(net):
+    """donus + yana yatma + pozlama degisimi + ani kopma: iki surum ayni goruntuyu vermeli"""
+    rng, big = np.random.default_rng(5), _scene()
+    w = np.float32(rng.normal(0, .05, (20, 32)))
+    onnx = (lambda x: np.tanh(np.einsum("oi,bihw->bohw", w, x))) if net else None
+    a, b = C.Core(TABLE, Net(onnx) if net else None), fast.FastCore(TABLE, onnx)
+    for i in range(40):
+        s = _look(big, 1.3 * i % 70, 1.9 * i % 60, .0025 * i) if i != 25 else _look(big, 77, 5)
+        k, r = (K, R) if i % 20 < 12 else C.noise(scale=2.0)
+        x = _noisy(s, rng, k, r)
+        p, q = a.step(x, k, r), b.step(x, k, r)
+        assert np.isfinite(q).all()
+        _near(q, p, .12, share=.01)
+        _near(np.array(a.base), b.base, .04)
+    assert np.abs(a.mem - b.mem).mean() < .02
+
+
+def test_is_fast_enough():
+    rng, s = np.random.default_rng(6), _look(_scene(), 0, 0)
+    c, t = fast.FastCore(TABLE), []
+    for _ in range(40):
+        x = _noisy(s, rng)
+        a = time.perf_counter()
+        c.step(x)
+        t.append(time.perf_counter() - a)
+    print(f"C cekirdegi: {np.median(t) * 1e3:.2f} ms/kare")
+    assert np.median(t) < .03

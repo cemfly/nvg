@@ -2,9 +2,9 @@
 
 Konum (dy, dx, th, zm): hafizadaki q noktasi yeni karede q + u(q)'dadir,
   u_y = dy + th*(x-cx) + zm*(y-cy),   u_x = dx - th*(y-cy) + zm*(x-cx)
-Iki adim: (1) faz korelasyonu ve onceki hiz aday verir, her aday hafizayla karsilastirilip puanlanir;
-(2) kazanan, kabadan inceye Gauss-Newton ile piksel altina indirilir. Hareketli nesneler dayanikli
-agirlikla disarida kalir. Girdiler VST biriminde: karenin gurultusu 1.
+Iki adim: (1) ceyrek cozunurlukte butun kaymalar denenir, en iyileri ve onceki hizin gosterdigi yer tam
+karede puanlanir; (2) kazanan, kabadan inceye Gauss-Newton ile piksel altina indirilir. Hareketli nesneler
+dayanikli agirlikla disarida kalir. Girdiler VST biriminde: karenin gurultusu 1.
 Olcum (22 Ara 2026): gelen kareyi piksel alti oturtmak, agsiz cekirdegin puanini karanlikta 1.2-1.3 kat artirdi.
 """
 import numpy as np
@@ -51,8 +51,7 @@ def _grid(n):
     if n not in _C:
         yy, xx = np.mgrid[:n, :n].astype(np.float32)
         c = (n - 1) / 2
-        f = np.fft.fftfreq(n, 1 / n)
-        _C[n] = (yy - c, xx - c, np.outer(np.hanning(n), np.hanning(n)).astype(np.float32), f)
+        _C[n] = (yy - c, xx - c)
     return _C[n]
 
 
@@ -73,6 +72,22 @@ def fit(tmpl, cur, dy, dx, noise=0.0, st=2):
     return s / max(e - noise * m.size, 0.05 * e), st * s / e ** 0.5
 
 
+def search(m, c, count=3):
+    """en olasi kaba kaymalar: ceyrek cozunurlukte +-MAX_SHIFT'in tamami, sonra yari cozunurlukte +-2"""
+    m2, c2 = np.float32(_half(m)), np.float32(_half(c))
+    m4, c4 = np.float32(_half(m2)), np.float32(_half(c2))
+    r = MAX_SHIFT // 4
+    z = np.array([[fit(m4, c4, y, x, st=1)[1] for x in range(-r, r + 1)] for y in range(-r, r + 1)], np.float32)
+    out = []
+    for _ in range(count):
+        y, x = np.unravel_index(int(np.argmax(z)), z.shape)
+        z[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = -np.inf
+        y, x = 2 * (y - r), 2 * (x - r)
+        _, y, x = max((fit(m2, c2, y + i, x + j, st=1)[1], y + i, x + j) for i in range(-2, 3) for j in range(-2, 3))
+        out.append((2 * y, 2 * x))
+    return out
+
+
 def refine(m, c, var, pose):
     """kabadan inceye agirlikli Gauss-Newton. m, c: bant gecirilmis; var: hafizanin gurultu varyansi"""
     ms, cs, vs = [m], [c], [var]
@@ -82,7 +97,7 @@ def refine(m, c, var, pose):
     for lev, steps in zip(LEVELS, STEPS):
         t, q, k = np.float32(ms[lev]), np.float32(cs[lev]), 2.0 ** lev
         n, noise = t.shape[0], vs[lev] + 0.25 ** lev
-        Y, X = _grid(n)[:2]
+        Y, X = _grid(n)
         s = box_blur(t, 3) if lev == 0 else t
         gy, gx = np.zeros_like(s), np.zeros_like(s)
         gy[1:-1], gx[:, 1:-1] = (s[2:] - s[:-2]) / 2, (s[:, 2:] - s[:, :-2]) / 2
@@ -111,22 +126,10 @@ class Tracker:
     def __init__(self):
         self.vel, self.lost, self.score, self.z = (0.0, 0.0), 0, 0.0, 0.0
 
-    def _peaks(self, a, b, count=3):
-        n = a.shape[0]
-        win, f = _grid(n)[2:]
-        fa, fb = np.fft.rfft2(a * win), np.fft.rfft2(b * win)
-        r = np.fft.irfft2(fa.conj() * fb / (np.abs(fa) * np.median(np.abs(fb)) + 1e-9), s=(n, n))
-        r[np.abs(f) > MAX_SHIFT / 2] = -np.inf
-        r[:, np.abs(f) > MAX_SHIFT / 2] = -np.inf
-        for _ in range(count):
-            y, x = np.unravel_index(int(np.argmax(r)), r.shape)
-            yield int(2 * f[y]), int(2 * f[x])
-            r[np.ix_((y + np.arange(-2, 3)) % n, (x + np.arange(-2, 3)) % n)] = -np.inf
-
     def find(self, mem, cur, var, base=(0.0, 0.0, 0.0, 0.0)):
         m, c = _band(np.float32(mem)), _band(np.float32(cur))
         by, bx, th, zm = base
-        cand = {(int(round(by + self.vel[0])), int(round(bx + self.vel[1]))), (0, 0), *self._peaks(_half(m), _half(c))}
+        cand = {(int(round(by + self.vel[0])), int(round(bx + self.vel[1]))), (0, 0), *search(m, c)}
         near = {(y + i, x + j) for y, x in cand for i, j in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
         best = max(near, key=lambda d: fit(m, c, *d, st=3)[1])
         pose = refine(m, c, var, (float(best[0]), float(best[1]), th, zm))

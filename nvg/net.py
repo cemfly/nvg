@@ -7,6 +7,12 @@ from nvg.memory import local_mean, shuffle, unshuffle
 from nvg.pipeline import box_blur
 
 IN, OUT = 6 + HID, 3 + HID
+DEAD, LEAK = 0.3, 0.02        # kapi ve kabul: agin zayif "belki"leri sayilmaz, yoksa duran karanlikta gurultu sizar
+
+
+def crisp(x):
+    """olu bolgeli karar: |x| < DEAD neredeyse 0, ustu 1'e kadar dogrusal (LEAK yalniz egitimde egim kalsin diye)"""
+    return np.sign(x) * np.maximum(np.abs(x) - DEAD, 0) / (1 - DEAD) + LEAK * x
 
 
 def planes(cur, mem, var, g0, hold, hid):
@@ -22,11 +28,11 @@ def planes(cur, mem, var, g0, hold, hid):
 
 
 class Net:
-    """core: (1, 4*IN, H/2, W/2) -> (1, 4*OUT, H/2, W/2)"""
+    """core: (1, 4*IN, H/2, W/2) -> (1, 4*OUT, H/2, W/2), tanh uygulanmis"""
 
     def __init__(self, core):
         self.core = core
 
     def __call__(self, cur, mem, var, g0, hold, hid):
-        o = np.tanh(shuffle(self.core(unshuffle(planes(cur, mem, var, g0, hold, hid)))))
-        return o[0], o[1], o[2], o[3:]
+        o = shuffle(self.core(unshuffle(planes(cur, mem, var, g0, hold, hid))))
+        return crisp(o[0]), crisp(o[1]), o[2], o[3:]

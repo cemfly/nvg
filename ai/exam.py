@@ -3,7 +3,7 @@ titremesi, donus, yana yatma, yuruyus sarsintisi) ve hareketli hedefler. Bir mod
 secilmez: hareket kapisi kapali bir suzgec en temiz gorunur ama yuruyen insani siler (22 Ara 2026).
 
   python -m ai.exam                       (cekirdek, Pi'deki 294K ile karsilastirmali)
-  python -m ai.exam --net a.onnx b.onnx   (cekirdek + ag)        --quick: 4 sahne
+  python -m ai.exam --net a.onnx b.pt     (cekirdek + ag; .pt once onnx'e cevrilir)    --quick: 4 sahne
 Kayitlar .nvg-ai/ham ve .nvg-ai/gece; 019 yok (cekilirken isik degismis).
 """
 import json
@@ -146,11 +146,17 @@ def make(name, still=False):
         if still:                                                    # gecikmesi goruntuyu kaydirir, suzgeci bozmaz
             return lambda s, c: np.float32(d.step(pl.row_fix(np.float32(s)), (0, 0), c))
         return late(d)
-    from nvg.net import Net
-    core = C.Core(C.load_table(ROOT / "models/nvg_tablo.npz"), None if name == "cekirdek" else Net(_session(Path(name))))
+    net = None if name.startswith("cekirdek") else _session(Path(name))
+    table = C.load_table(ROOT / "models/nvg_tablo.npz")
+    try:                                                             # C surumu ayni sonucu ~30 kat hizli verir
+        from nvg import fast
+        core, fix = fast.FastCore(table, net), fast.row_fix
+    except Exception:
+        from nvg.net import Net
+        core, fix = C.Core(table, net and Net(net)), pl.row_fix
     if still:
         core.tracker.find = lambda mem, cur, var, base: (0.0, 0.0, 0.0, 0.0)
-    return lambda s, c: core.step(pl.row_fix(np.float32(s)), *C.noise(scale=c))
+    return lambda s, c: core.step(fix(np.float32(s)), *C.noise(scale=c))
 
 
 # ---- gorevler
@@ -249,11 +255,22 @@ def run_walker(a):
     return "walker", f"{name}x{gain}", model, float(np.median(got))
 
 
+def to_onnx(p):
+    """egitim ciktisi (.pt) -> yanina ayni adla .onnx"""
+    if not str(p).endswith(".pt"):
+        return p
+    from ai import core_model as T
+    net, ck = T.load(p)
+    q = str(Path(p).with_name(f"{Path(p).parent.name}_{ck['step']}.onnx"))
+    T.export(net, q)
+    return q
+
+
 def main():
     args = sys.argv[1:]
     quick = "--quick" in args
     nets = [a for a in args[args.index("--net") + 1:] if not a.startswith("--")] if "--net" in args else []
-    models = [BASE, "cekirdek", *nets]
+    models = [BASE, "cekirdek", *[to_onnx(n) for n in nets]]
     sc = QUICK if quick else SCENES
     unit = scene("017")[1]
     jobs = [(run_clean, (s, c, models)) for s in sc for c in CASES]

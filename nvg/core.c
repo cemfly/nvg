@@ -1,0 +1,590 @@
+/* 0.6 cekirdeginin hizli yolu. nvg/core.py ve nvg/track.py'deki numpy islemlerinin aynisi; esitlik
+   tests/test_fast.py'de sinanir. nvg/fast.py derler ve cagirir. Kare 240x240, tek is parcacigi. */
+#include <math.h>
+#include <string.h>
+
+#define N 240
+#define NN (N * N)
+#define MAXS 60
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define CLIP(x, a, b) MIN(MAX(x, a), b)
+#define API __attribute__((visibility("default")))
+typedef const float *restrict in_t;
+typedef float *restrict out_t;
+
+static int iclip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* k x k kutu ortalamasi, kenar tekrarli (k = 3, 5, 7) */
+static void box(const float *a, float *o, int h, int w, int k)
+{
+    static float t[N][N], p[N + 8];
+    int r = k / 2;
+    float q = 1.0f / (k * k);
+    for (int y = 0; y < h; y++) {
+        const float *s = a + y * w;
+        float *d = t[y];
+        for (int i = 0; i < r; i++) p[i] = s[0], p[w + r + i] = s[w - 1];
+        memcpy(p + r, s, w * sizeof(float));
+        for (int x = 0; x < w; x++) d[x] = p[x] + p[x + 1] + p[x + 2];
+        for (int i = 3; i < k; i++)
+            for (int x = 0; x < w; x++) d[x] += p[x + i];
+    }
+    for (int y = 0; y < h; y++) {
+        float *d = o + y * w;
+        const float *u = t[iclip(y - r, 0, h - 1)], *v = t[iclip(y - r + 1, 0, h - 1)], *z = t[iclip(y - r + 2, 0, h - 1)];
+        for (int x = 0; x < w; x++) d[x] = u[x] + v[x] + z[x];
+        for (int i = 3; i < k; i++) {
+            const float *e = t[iclip(y - r + i, 0, h - 1)];
+            for (int x = 0; x < w; x++) d[x] += e[x];
+        }
+        for (int x = 0; x < w; x++) d[x] *= q;
+    }
+}
+
+static void half(const float *a, float *o, int n, float q)
+{
+    int m = n / 2;
+    for (int y = 0; y < m; y++) {
+        const float *u = a + 2 * y * n, *v = u + n;
+        for (int x = 0; x < m; x++) o[y * m + x] = q * (u[2 * x] + u[2 * x + 1] + v[2 * x] + v[2 * x + 1]);
+    }
+}
+
+/* kucuk goruntuyu s kat dogrusal buyutur: nvg.pipeline._lerp_up (4) ve nvg.memory.lerp_up8 (8) */
+static void enlarge(const float *a, int m, int s, float *o)
+{
+    static float f[N], row[N];
+    static int i0[N];
+    int n = m * s;
+    for (int x = 0; x < n; x++) {
+        float t = CLIP((x + 0.5f) / s - 0.5f, 0.0f, (float)(m - 1));
+        i0[x] = MIN((int)t, m - 2);
+        f[x] = t - i0[x];
+    }
+    for (int y = 0; y < n; y++) {
+        const float *u = a + i0[y] * m, *v = u + m;
+        for (int x = 0; x < m; x++) row[x] = u[x] + f[y] * (v[x] - u[x]);
+        for (int x = 0; x < n; x++) o[y * n + x] = row[i0[x]] + f[x] * (row[i0[x] + 1] - row[i0[x]]);
+    }
+}
+
+static void shrink(const float *a, float *o, int s)
+{
+    int m = N / s;
+    float q = 1.0f / (s * s);
+    for (int y = 0; y < m; y++)
+        for (int x = 0; x < m; x++) {
+            float t = 0;
+            for (int j = 0; j < s; j++)
+                for (int i = 0; i < s; i++) t += a[(y * s + j) * N + x * s + i];
+            o[y * m + x] = t * q;
+        }
+}
+
+/* nvg.pipeline.big_blur(img, 31) */
+static void big_blur31(const float *a, float *o)
+{
+    static float s[60 * 60], b[60 * 60];
+    shrink(a, s, 4);
+    box(s, b, 60, 60, 7);
+    enlarge(b, 60, 4, o);
+}
+
+/* ---- temel donusumler */
+API void nvg_vst(in_t s, out_t v, float k, float r)
+{
+    float a = 2.0f / k, c = r * r;
+    for (int i = 0; i < NN; i++) v[i] = a * sqrtf(MAX(k * s[i] + c, 0.0f));
+}
+
+API void nvg_unvst(in_t v, out_t s, float k, float r)
+{
+    float h = 0.5f * k, c = r * r, q = 1.0f / k;
+    for (int i = 0; i < NN; i++) {
+        float t = h * MAX(v[i], 0.0f);
+        s[i] = (t * t - c) * q;
+    }
+}
+
+API void nvg_convert(out_t mem, out_t var, float k0, float r0, float k, float r)
+{
+    float h = 0.5f * k0, c0 = r0 * r0, c = r * r, q = 1.0f / k0, a = 2.0f / k;
+    for (int i = 0; i < NN; i++) {
+        float t = h * MAX(mem[i], 0.0f), lin = (t * t - c0) * q, pos = MAX(lin, 0.0f);
+        var[i] *= (k0 * pos + c0) / (k * pos + c);
+        mem[i] = a * sqrtf(MAX(k * lin + c, 0.0f));
+    }
+}
+
+static void sort(float *a, int n)
+{
+    for (int i = 1; i < n; i++) {
+        float v = a[i];
+        int j = i - 1;
+        for (; j >= 0 && a[j] > v; j--) a[j + 1] = a[j];
+        a[j + 1] = v;
+    }
+}
+
+/* nvg.pipeline.row_fix(y, 11, 12) */
+API void nvg_row_fix(in_t s, out_t o)
+{
+    enum { B = 12, W = N / B, K = 11 };
+    static float m[N][B], off[N], a[N];
+    for (int y = 0; y < N; y++)
+        for (int b = 0; b < B; b++) {
+            float t = 0;
+            for (int x = 0; x < W; x++) t += s[y * N + b * W + x];
+            m[y][b] = t / W;
+        }
+    for (int y = 0; y < N; y++) {
+        float d[B], w[K], t = 0;
+        for (int b = 0; b < B; b++) {
+            for (int i = 0; i < K; i++) w[i] = m[iclip(y + i - K / 2, 0, N - 1)][b];
+            sort(w, K);
+            d[b] = m[y][b] - w[K / 2];
+        }
+        sort(d, B);
+        for (int b = B / 4; b < B - B / 4; b++) t += d[b];
+        off[y] = t / (B - 2 * (B / 4));
+        a[y] = fabsf(off[y]);
+    }
+    sort(a, N);
+    float lim = 6 * 0.5f * (a[N / 2 - 1] + a[N / 2]) + 1e-3f;
+    for (int y = 0; y < N; y++) {
+        float d = fabsf(off[y]) > lim ? 0.0f : off[y];
+        for (int x = 0; x < N; x++) o[y * N + x] = s[y * N + x] - d;
+    }
+}
+
+/* ---- izleyici */
+#define CUBIC(f, w0, w1, w2, w3)                                   \
+    float w0 = ((-.5f * f + 1.0f) * f - .5f) * f;                  \
+    float w1 = (1.5f * f - 2.5f) * f * f + 1.0f;                   \
+    float w2 = ((-1.5f * f + 2.0f) * f + .5f) * f;                 \
+    float w3 = (.5f * f - .5f) * f * f
+
+/* a(q + u(q)), n x n. Taban (floor) degismeyen parcalar halinde: ic donguler vektorlesir */
+static void resample(const float *a, float *o, int n, const float *u)
+{
+    static float b[NN], pad[N + 2 * MAXS + 16];
+    float dy = u[0], dx = u[1], th = u[2], zm = u[3], c = (n - 1) * 0.5f;
+    for (int y = 0; y < n; y++) {
+        float t0 = y + dy + zm * (y - c) - th * c, *d = b + y * n;
+        for (int x = 0, e; x < n; x = e) {
+            int i = (int)floorf(t0 + th * x);
+            for (e = x + 1; e < n && (int)floorf(t0 + th * e) == i; e++) {}
+            const float *r0 = a + iclip(i - 1, 0, n - 1) * n, *r1 = a + iclip(i, 0, n - 1) * n;
+            const float *r2 = a + iclip(i + 1, 0, n - 1) * n, *r3 = a + iclip(i + 2, 0, n - 1) * n;
+            for (int j = x; j < e; j++) {
+                float f = t0 + th * j - i;
+                CUBIC(f, w0, w1, w2, w3);
+                d[j] = w0 * r0[j] + w1 * r1[j] + w2 * r2[j] + w3 * r3[j];
+            }
+        }
+    }
+    enum { P = MAXS + 6 };
+    for (int y = 0; y < n; y++) {
+        const float *s = b + y * n;
+        float t0 = dx - th * (y - c) - zm * c, g = 1 + zm, *d = o + y * n;
+        for (int i = 0; i < P; i++) pad[i] = s[0], pad[P + n + i] = s[n - 1];
+        memcpy(pad + P, s, n * sizeof(float));
+        for (int x = 0, e; x < n; x = e) {
+            int i = (int)floorf(t0 + g * x) - x;                       /* bu parcada kaynak = x + i */
+            for (e = x + 1; e < n && (int)floorf(t0 + g * e) - e == i; e++) {}
+            const float *q = pad + P + iclip(i, -P + 1, P - 3);
+            for (int j = x; j < e; j++) {
+                float f = t0 + g * j - (j + i);
+                CUBIC(f, w0, w1, w2, w3);
+                d[j] = w0 * q[j - 1] + w1 * q[j] + w2 * q[j + 1] + w3 * q[j + 2];
+            }
+        }
+    }
+}
+
+API void nvg_resample(in_t a, out_t o, in_t pose) { resample(a, o, N, pose); }
+
+/* nvg.track.fit: 0 uyum, 1 z */
+static void fit(const float *m, const float *c, int n, int dy, int dx, float noise, int st, float *out)
+{
+    double e = 1e-6, s = 0;
+    int cnt = 0, y0 = MAX(-dy, 0), y1 = n - MAX(dy, 0), x0 = MAX(-dx, 0), x1 = n - MAX(dx, 0);
+    for (int y = y0; y < y1; y += st) {
+        const float *p = m + y * n, *q = c + (y + dy) * n + dx;
+        float es = 0, ss = 0;
+        if (st == 1)
+            for (int x = x0; x < x1; x++) es += p[x] * p[x], ss += p[x] * q[x];
+        else
+            for (int x = x0; x < x1; x += st) es += p[x] * p[x], ss += p[x] * q[x];
+        e += es, s += ss;
+        cnt += (x1 - x0 + st - 1) / st;
+    }
+    out[0] = (float)(s / MAX(e - noise * cnt, 0.05 * e));
+    out[1] = (float)(st * s / sqrt(e));
+}
+
+static void band(const float *a, float *o)
+{
+    big_blur31(a, o);
+    for (int i = 0; i < NN; i++) o[i] = CLIP(a[i] - o[i], -12.0f, 12.0f);
+}
+
+static void solve4(double H[4][4], double *b)
+{
+    for (int i = 0; i < 4; i++) {
+        int p = i;
+        for (int j = i + 1; j < 4; j++) if (fabs(H[j][i]) > fabs(H[p][i])) p = j;
+        for (int k = 0; k < 4; k++) { double t = H[i][k]; H[i][k] = H[p][k]; H[p][k] = t; }
+        double t = b[i]; b[i] = b[p]; b[p] = t;
+        for (int j = i + 1; j < 4; j++) {
+            double f = H[j][i] / H[i][i];
+            for (int k = i; k < 4; k++) H[j][k] -= f * H[i][k];
+            b[j] -= f * b[i];
+        }
+    }
+    for (int i = 3; i >= 0; i--) {
+        for (int k = i + 1; k < 4; k++) b[i] -= H[i][k] * b[k];
+        b[i] /= H[i][i];
+    }
+}
+
+/* kabadan inceye agirlikli Gauss-Newton: nvg.track.refine */
+static void refine(const float *m, const float *c, const float *var, float *pose)
+{
+    static float ms[3][NN], cs[3][NN], vs[3][NN], s[NN], gy[NN], gx[NN], e[NN], z[NN];
+    static const int steps[3] = {3, 3, 4};
+    memcpy(ms[0], m, sizeof ms[0]);
+    memcpy(cs[0], c, sizeof cs[0]);
+    memcpy(vs[0], var, sizeof vs[0]);
+    for (int l = 1, n = N; l < 3; l++, n /= 2)
+        half(ms[l - 1], ms[l], n, .25f), half(cs[l - 1], cs[l], n, .25f), half(vs[l - 1], vs[l], n, .0625f);
+    double dy = pose[0], dx = pose[1], th = pose[2], zm = pose[3];
+    for (int lev = 2; lev >= 0; lev--) {
+        int n = N >> lev;
+        float k = (float)(1 << lev), own = lev == 2 ? .0625f : lev == 1 ? .25f : 1.0f, mid = (n - 1) * .5f, lim = mid - 1;
+        const float *t = ms[lev], *g = t;
+        if (lev == 0) { box(t, s, n, n, 3); g = s; }
+        memset(gy, 0, n * n * sizeof(float));
+        memset(gx, 0, n * n * sizeof(float));
+        for (int y = 0; y < n; y++) {
+            if (y > 0 && y < n - 1)
+                for (int x = 0; x < n; x++) gy[y * n + x] = .5f * (g[(y + 1) * n + x] - g[(y - 1) * n + x]);
+            for (int x = 1; x < n - 1; x++) gx[y * n + x] = .5f * (g[y * n + x + 1] - g[y * n + x - 1]);
+        }
+        for (int it = 0; it < steps[lev]; it++) {
+            float u[4] = {(float)(dy / k), (float)(dx / k), (float)th, (float)zm};
+            resample(cs[lev], e, n, u);
+            for (int i = 0; i < n * n; i++) e[i] -= t[i];
+            box(e, z, n, n, 3);
+            double H[4][4] = {{0}}, b[4] = {0};
+            for (int y = 0; y < n; y++) {
+                float Y = y - mid, a[14] = {0};
+                const float *py = gy + y * n, *px = gx + y * n, *pe = e + y * n, *pz = z + y * n, *pv = vs[lev] + y * n;
+                for (int x = 0; x < n; x++) {
+                    float X = x - mid, q = pv[x] + own, i = 1 + pz[x] * pz[x] / q;                 /* 9 z^2 / 9 */
+                    float uy = Y + u[0] + u[2] * X + u[3] * Y, ux = X + u[1] - u[2] * Y + u[3] * X;
+                    float w = (fabsf(uy) <= lim) & (fabsf(ux) <= lim) ? 1.0f / (q * i * i) : 0.0f;
+                    float A = py[x], B = px[x], C = A * X - B * Y, D = A * Y + B * X, f = pe[x];
+                    a[0] += w * A * A, a[1] += w * A * B, a[2] += w * A * C, a[3] += w * A * D;
+                    a[4] += w * B * B, a[5] += w * B * C, a[6] += w * B * D;
+                    a[7] += w * C * C, a[8] += w * C * D, a[9] += w * D * D;
+                    a[10] += w * A * f, a[11] += w * B * f, a[12] += w * C * f, a[13] += w * D * f;
+                }
+                for (int i = 0, q = 0; i < 4; i++)
+                    for (int j = i; j < 4; j++) H[i][j] += a[q++];
+                for (int i = 0; i < 4; i++) b[i] += a[10 + i];
+            }
+            double pr = n * n / 12.0;
+            H[0][0] += .08, H[1][1] += .08, H[2][2] += .08 * pr, H[3][3] += .2 * pr;
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < i; j++) H[i][j] = H[j][i];
+            solve4(H, b);
+            double p = CLIP(-b[0], -2, 2), q = CLIP(-b[1], -2, 2);
+            dy += k * p, dx += k * q, th += CLIP(-b[2], -.03, .03), zm += CLIP(-b[3], -.03, .03);
+            if (MAX(fabs(p), fabs(q)) < .02 && fabs(b[2]) * n < .04) break;
+        }
+    }
+    pose[0] = (float)dy, pose[1] = (float)dx, pose[2] = (float)th, pose[3] = (float)zm;
+}
+
+/* bir izleme adimi. st: vy, vx, kayip, uyum, z; base: hafiza izgarasina gore son konum. Doner: 1 konum bulundu
+   ya da surduruldu (pose), 0 hafiza silinsin */
+API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
+{
+    static float m[NN], c[NN], m2[120 * 120], c2[120 * 120], m4[3600], c4[3600];
+    enum { R = MAXS / 4, D = 2 * R + 1 };
+    float z[D][D], f[2], best = -1e30f;
+    int cand[5][2], by = 0, bx = 0;
+    band(mem, m), band(cur, c);
+    half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
+    for (int y = 0; y < D; y++)
+        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
+    cand[0][0] = (int)rintf(base[0] + st[0]), cand[0][1] = (int)rintf(base[1] + st[1]), cand[1][0] = cand[1][1] = 0;
+    for (int i = 2; i < 5; i++) {
+        int py = 0, px = 0;
+        for (int y = 0; y < D; y++)
+            for (int x = 0; x < D; x++) if (z[y][x] > z[py][px]) py = y, px = x;
+        for (int y = MAX(py - 1, 0); y <= MIN(py + 1, D - 1); y++)
+            for (int x = MAX(px - 1, 0); x <= MIN(px + 1, D - 1); x++) z[y][x] = -1e30f;
+        float top = -1e30f;
+        for (int a = -2; a < 3; a++)
+            for (int b = -2; b < 3; b++) {
+                int y = 2 * (py - R) + a, x = 2 * (px - R) + b;
+                fit(m2, c2, 120, y, x, 0, 1, f);
+                if (f[1] > top) top = f[1], cand[i][0] = 2 * y, cand[i][1] = 2 * x;
+            }
+    }
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 5; j++) {
+            int y = iclip(cand[i][0] + (j == 1) - (j == 2), -N + 8, N - 8), x = iclip(cand[i][1] + (j == 3) - (j == 4), -N + 8, N - 8);
+            fit(m, c, N, y, x, 0, 3, f);
+            if (f[1] > best) best = f[1], by = y, bx = x;
+        }
+    pose[0] = by, pose[1] = bx, pose[2] = base[2], pose[3] = base[3];
+    refine(m, c, var, pose);
+    double mean = 0;
+    for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
+    fit(m, c, N, iclip((int)rintf(pose[0]), -MAXS, MAXS), iclip((int)rintf(pose[1]), -MAXS, MAXS), (float)(mean / NN), 1, f);
+    st[3] = f[0], st[4] = f[1];
+    int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS && fabsf(pose[2]) < .15f && fabsf(pose[3]) < .15f;
+    if (sane && f[0] >= .45f && f[1] >= 6.0f) {
+        st[0] = pose[0] - base[0], st[1] = pose[1] - base[1], st[2] = 0;
+        return 1;
+    }
+    st[2] += 1;
+    memcpy(pose, base, 4 * sizeof(float));
+    if (MAX(fabsf(st[0]), fabsf(st[1])) <= 1.5f) { st[0] = st[1] = 0; return 1; }
+    if (st[2] <= 2) { pose[0] += st[0], pose[1] += st[1]; return 1; }
+    st[0] = st[1] = 0;
+    return 0;
+}
+
+/* ---- cekirdek */
+static void slope(const float *m, float *o)
+{
+    static float b[NN], g[NN];
+    box(m, b, N, N, 3);
+    for (int y = 0; y < N; y++) {
+        const float *u = b + MAX(y - 1, 0) * N, *d = b + MIN(y + 1, N - 1) * N, *c = b + y * N;
+        float *q = g + y * N;
+        for (int x = 1; x < N - 1; x++) q[x] = .5f * MAX(fabsf(c[x + 1] - c[x - 1]), fabsf(d[x] - u[x]));
+        q[0] = .5f * MAX(fabsf(c[1] - c[0]), fabsf(d[0] - u[0]));
+        q[N - 1] = .5f * MAX(fabsf(c[N - 1] - c[N - 2]), fabsf(d[N - 1] - u[N - 1]));
+    }
+    for (int y = 0; y < N; y++) {
+        const float *u = g + MAX(y - 1, 0) * N, *d = g + MIN(y + 1, N - 1) * N, *c = g + y * N;
+        float *q = o + y * N;
+        for (int x = 0; x < N; x++) q[x] = MAX(c[x], MAX(u[x], d[x]));
+        for (int x = 1; x < N - 1; x++) q[x] = MAX(q[x], MAX(c[x - 1], c[x + 1]));
+        q[0] = MAX(q[0], c[1]), q[N - 1] = MAX(q[N - 1], c[N - 2]);
+    }
+}
+
+API void nvg_gate(in_t cur, in_t mem, in_t var, float black, float speed, float level, float tol, out_t g)
+{
+    static float sl[NN], z[NN], b[NN], h[120 * 120], hb[120 * 120], t[NN];
+    float thr = 3.9f + 1.9f * MIN(1.0f, speed * .5f);
+    slope(mem, sl);
+    for (int i = 0; i < NN; i++) {
+        float a = level * (mem[i] - black), c = tol * sl[i];
+        z[i] = (cur[i] - mem[i]) / sqrtf(1 + var[i] + a * a + c * c);
+    }
+    box(z, b, N, N, 3);
+    half(z, h, N, .25f);
+    box(h, hb, 120, 120, 3);
+    for (int y = 0; y < N; y++) {
+        const float *q = hb + (y / 2) * 120;
+        for (int x = 0; x < N; x++) {
+            float near = 3 * fabsf(b[y * N + x]), one = fabsf(z[y * N + x]), blk = 6 * fabsf(q[x / 2]) - thr;
+            float e = MAX(MAX(near - 4.4f, one - 5.7f), MIN(blk, near)) * .85f;
+            t[y * N + x] = CLIP(e, 0.0f, 1.0f);
+        }
+    }
+    box(t, b, N, N, 3);
+    for (int i = 0; i < NN; i++) g[i] = t[i] * MIN(b[i] * 2.25f + MAX(fabsf(z[i]) - 4, 0.0f), 1.0f);
+}
+
+/* nvg.pipeline.shift_fill, yerinde. fill: yeni acilan yerin degerleri; NULL ise sabit v */
+API void nvg_shift(float *a, int dy, int dx, const float *fill, float v)
+{
+    int x0 = MAX(dx, 0), x1 = N + MIN(dx, 0);
+    for (int i = 0; i < N; i++) {
+        int y = dy > 0 ? N - 1 - i : i, k = y - dy;                     /* kaynak satir ezilmeden okunsun */
+        float *d = a + y * N;
+        if (k >= 0 && k < N && x1 > x0) memmove(d + x0, a + k * N + x0 - dx, (x1 - x0) * sizeof(float));
+        for (int x = 0; x < N; x++)
+            if (k < 0 || k >= N || x < x0 || x >= x1) d[x] = fill ? fill[y * N + x] : v;
+    }
+}
+
+/* yeni acilan yer: 1 */
+API void nvg_fresh(unsigned char *f, int dy, int dx)
+{
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) f[y * N + x] = y - dy < 0 || y - dy >= N || x - dx < 0 || x - dx >= N;
+}
+
+/* agin girdisi: nvg.net.planes + unshuffle -> (32, 120, 120) */
+API void nvg_planes(in_t cur, in_t mem, in_t var, in_t g0, in_t hold, in_t hid, float persist, out_t o)
+{
+    enum { H = 120, HH = H * H };
+    static float s[900], lm[NN], d[NN], b[NN], p[8][N];
+    shrink(mem, s, 8);
+    enlarge(s, 30, 8, lm);
+    for (int i = 0; i < NN; i++) d[i] = cur[i] - mem[i];
+    box(d, b, N, N, 3);
+    float q = 1.0f / persist;
+    for (int y = 0; y < N; y++) {
+        const float *c = cur + y * N, *m = mem + y * N, *v = var + y * N, *l = lm + y * N, *z = b + y * N, *g = g0 + y * N, *e = hold + y * N;
+        for (int x = 0; x < N; x++) p[0][x] = CLIP((c[x] - l[x]) * .25f, -8.0f, 8.0f), p[1][x] = CLIP((m[x] - l[x]) * .25f, -8.0f, 8.0f);
+        for (int x = 0; x < N; x++) p[2][x] = CLIP(z[x] / sqrtf(v[x] + 1), -8.0f, 8.0f), p[3][x] = sqrtf(v[x]);
+        for (int x = 0; x < N; x++) p[4][x] = g[x], p[5][x] = e[x] * q;
+        memcpy(p[6], hid + y * N, sizeof p[6]);
+        memcpy(p[7], hid + NN + y * N, sizeof p[7]);
+        for (int i = 0; i < 8; i++) {
+            float *a = o + (4 * i + 2 * (y & 1)) * HH + (y / 2) * H, *r = a + HH;
+            for (int x = 0; x < H; x++) a[x] = p[i][2 * x], r[x] = p[i][2 * x + 1];
+        }
+    }
+}
+
+/* agin ciktisi (20, 120, 120; tanh uygulanmis) -> dg, ds (olu bolgeli), dr, 2 gizli */
+API void nvg_unplanes(in_t a, float dead, float leak, out_t dg, out_t ds, out_t dr, out_t hid)
+{
+    enum { H = 120, HH = H * H };
+    float *o[5] = {dg, ds, dr, hid, hid + NN};
+    float q = 1.0f / (1 - dead);
+    for (int i = 0; i < 5; i++)
+        for (int y = 0; y < N; y++) {
+            const float *u = a + (4 * i + 2 * (y & 1)) * HH + (y / 2) * H, *v = u + HH;
+            float *d = o[i] + y * N;
+            for (int x = 0; x < H; x++) d[2 * x] = u[x], d[2 * x + 1] = v[x];
+            if (i < 2)
+                for (int x = 0; x < N; x++) {
+                    float t = MAX(fabsf(d[x]) - dead, 0.0f) * q;
+                    d[x] = (d[x] < 0 ? -t : t) + leak * d[x];
+                }
+        }
+}
+
+/* birlestirme + uzamsal temizlik. par: MIN_WEIGHT, PERSIST, PERSIST_G, ADOPT, R_MAX. fresh: yeni acilan yer (0/1).
+   mem, var, hold yerinde guncellenir; out VST biriminde, sigma beklenen gurultu */
+API void nvg_fuse(in_t cur, out_t mem, out_t var, out_t hold, in_t g0, in_t dg, in_t ds, in_t dr,
+                  const unsigned char *restrict fresh, in_t table, int size, in_t par, out_t out, out_t sigma)
+{
+    static float g[NN], b[NN], x3[NN], x5[NN], x7[NN], mid[NN], tx[NN];
+    static int idx[NN];
+    float wmin = par[0], per = par[1], pg = par[2], ad = par[3], rmax = par[4];
+    for (int i = 0; i < NN; i++) g[i] = CLIP(g0[i] + dg[i], 0.0f, 1.0f);
+    box(g, b, N, N, 3);
+    for (int i = 0; i < NN; i++) {
+        float h = CLIP(hold[i] + (b[i] > pg ? 1.0f : -1.0f), 0.0f, per + 1);
+        float a = CLIP(CLIP(h - (per - 1), 0.0f, 1.0f) + ds[i], 0.0f, 1.0f);
+        float v = var[i], base = MAX(v / (1 + v), wmin), w = MAX(base, g[i]);
+        float s = MAX(a > 0 ? base : base * (1 - g[i]), a * MAX(g[i], ad)), d = cur[i] - mem[i];
+        float nv = (1 - w) * (1 - w) * v + w * w, sv = (1 - s) * (1 - s) * v + s * s;
+        out[i] = mem[i] + w * d;
+        mem[i] += s * d;
+        int f = fresh[i];
+        sigma[i] = sqrtf(f ? 1.0f : nv);
+        var[i] = f ? 1.0f : sv;
+        hold[i] = f ? 0.0f : h;
+    }
+    box(out, x3, N, N, 3), box(x3, x5, N, N, 5), box(x5, x7, N, N, 7);
+    for (int i = 0; i < NN; i++) mid[i] = fabsf(x3[i] - x5[i]) / sigma[i];
+    box(mid, tx, N, N, 3);
+    for (int i = 0; i < NN; i++) {
+        float q = 1.0f / sigma[i], h = fabsf(out[i] - x3[i]) * q, l = fabsf(x5[i] - x7[i]) * q;
+        int a = (int)MIN(h * 3, 15.0f), m = (int)MIN(mid[i] * 9, 11.0f), c = (int)MIN(l * 12, 7.0f), t = (int)CLIP(tx[i] * 6 - 1, 0.0f, 3.0f);
+        idx[i] = ((a * 12 + m) * 8 + c) * 4 + t;
+    }
+    const float *A = table, *B = table + size, *C = table + 2 * size;
+    for (int i = 0; i < NN; i++) {
+        float d1 = out[i] - x3[i], d2 = x3[i] - x5[i], d3 = x5[i] - x7[i], q = 1.0f / sigma[i];
+        float k = (A[idx[i]] * d1 + B[idx[i]] * d2 + C[idx[i]] * d3) * q;
+        k *= 1 - .26f * CLIP(mid[i] + fabsf(d3) * q - .7f, 0.0f, 1.0f);
+        k = CLIP(k, -rmax, rmax);
+        out[i] += sigma[i] * CLIP(dr[i] - k, -rmax, rmax);
+    }
+}
+
+/* ---- ton: nvg/tone.py */
+static inline float flog(float x)                       /* dogal logaritma, x > 0 (Cephes) */
+{
+    union { float f; int i; } u = {x};
+    int e = (u.i >> 23) - 127;
+    u.i = (u.i & 0x7fffff) | 0x3f800000;
+    int big = u.f > 1.41421356f;
+    float m = (big ? .5f * u.f : u.f) - 1, k = (float)(e + big), z = m * m;
+    float y = 7.0376836292e-2f * m - 1.1514610310e-1f;
+    y = y * m + 1.1676998740e-1f, y = y * m - 1.2420140846e-1f, y = y * m + 1.4249322787e-1f;
+    y = y * m - 1.6668057665e-1f, y = y * m + 2.0000714765e-1f, y = y * m - 2.4999993993e-1f;
+    y = (y * m + 3.3333331174e-1f) * m * z - 2.12194440e-4f * k - .5f * z;
+    return m + y + .693359375f * k;
+}
+
+/* s -> L = ln(1 + s/knee), kenar koruyan taban B, ceyrek cozunurlukte ortalama q ve degisinti v */
+API void nvg_tone_base(in_t s, float knee, int radius, float eps, out_t L, out_t B, out_t q, out_t v)
+{
+    enum { M = 60 };
+    static float t[M * M], m[M * M], a[M * M], b[M * M], ab[M * M], bb[M * M], A[NN];
+    static float p[M][M + 32];
+    float i0 = 1.0f / knee;
+    for (int i = 0; i < NN; i++) L[i] = flog(1 + MAX(s[i], -.6f * knee) * i0);
+    shrink(L, q, 4);
+    const float *in[4] = {q, t, a, b};
+    float *out[4] = {m, v, ab, bb}, w = 1.0f / (radius * radius);
+    for (int i = 0; i < M * M; i++) t[i] = q[i] * q[i];
+    for (int j = 0; j < 4; j++) {                       /* radius x radius kutu, kenar tekrarli */
+        if (j == 2)
+            for (int i = 0; i < M * M; i++) v[i] = MAX(v[i] - m[i] * m[i], 0.0f), a[i] = v[i] / (v[i] + eps), b[i] = m[i] * (1 - a[i]);
+        int h = radius / 2;
+        for (int y = 0; y < M; y++)
+            for (int x = 0; x < M; x++) {
+                float c = 0;
+                for (int k = -h; k <= h; k++) c += in[j][y * M + iclip(x + k, 0, M - 1)];
+                p[y][x] = c;
+            }
+        for (int y = 0; y < M; y++) {
+            float *d = out[j] + y * M;
+            memset(d, 0, M * sizeof(float));
+            for (int k = -h; k <= h; k++) {
+                const float *u = p[iclip(y + k, 0, M - 1)];
+                for (int x = 0; x < M; x++) d[x] += u[x];
+            }
+            for (int x = 0; x < M; x++) d[x] *= w;
+        }
+    }
+    enlarge(ab, M, 4, A);
+    enlarge(bb, M, 4, B);
+    for (int i = 0; i < NN; i++) B[i] += A[i] * L[i];
+}
+
+/* egri + ayrinti + dither -> LUT indeksi (0..4095). par: lo, hi, knee, gain, noise_shown, sigma_nom, spatial, detail, core */
+API void nvg_tone_apply(in_t s, in_t L, in_t B, in_t sigma, float k, float r, in_t node, int bins, in_t par, in_t dither, unsigned short *restrict o)
+{
+    float lo = par[0], scale = bins / (par[1] - par[0]), knee = par[2], gain = par[3], shown = par[4], nom = par[5], sp = par[6];
+    float up = par[7] - 1, core = par[8], c = r * r;
+    for (int y = 0; y < N; y++) {
+        float base[N], one[N];
+        const float *b = B + y * N;
+        for (int x = 0; x < N; x++) {
+            float t = CLIP((b[x] - lo) * scale, 0.0f, bins - 1e-3f);
+            int i = (int)t;
+            base[x] = node[i] + (t - i) * (node[i + 1] - node[i]);
+        }
+        for (int x = 0; x < N; x++) {
+            float v = MAX(s[y * N + x], 0.0f);
+            one[x] = sp * sqrtf(k * v + c) / (knee + v);                     /* sigma = 1 icin gurultu (L birimi) */
+        }
+        for (int x = 0; x < N; x++) {
+            int i = y * N + x;
+            float d = L[i] - b[x], t = core * sigma[i] * one[x], g = MIN(gain, shown / (nom * one[x])), d2 = d * d;
+            d *= g * (1 + up * d2 / (d2 + t * t));
+            float room = MAX(d < 0 ? base[x] : 1 - base[x], 1e-3f), q = d / room;
+            float v = (base[x] + d / sqrtf(1 + q * q)) * 255 + dither[i];
+            o[i] = (unsigned short)CLIP(v * 16, 0.0f, 4095.0f);
+        }
+    }
+}

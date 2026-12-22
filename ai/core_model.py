@@ -1,0 +1,157 @@
+"""0.6 cekirdeginin torch esi (nvg/core.py ile ayni islemler; esitlik tests/test_core.py'de) + kucuk ag."""
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from nvg import core as C
+from nvg import net as N
+
+SIZES = {"28": (16, 32), "60": (16, 32, 48), "35": (16, 32, 32)}
+
+
+class Net(nn.Module):
+    """yarim cozunurlukten baslayan kucuk U-Net; son katman sifirla baslar: egitim basinda sonuc cekirdegin kendisi"""
+
+    def __init__(self, *ch):
+        super().__init__()
+        conv = lambda c: nn.Sequential(nn.Conv2d(c, c, 3, padding=1), nn.ReLU())        # noqa: E731
+        self.inp = nn.Conv2d(4 * N.IN, ch[0], 1)
+        self.enc = nn.ModuleList(conv(c) for c in ch[:-1])
+        self.down = nn.ModuleList(nn.Sequential(nn.Conv2d(a, b, 2, stride=2), nn.ReLU()) for a, b in zip(ch, ch[1:]))
+        self.mid = nn.Sequential(conv(ch[-1]), *([conv(ch[-1])] if len(ch) == 2 else []))
+        self.up = nn.ModuleList(nn.ConvTranspose2d(b, a, 2, stride=2) for a, b in zip(ch, ch[1:]))
+        self.dec = nn.ModuleList(conv(c) for c in ch[:-1])
+        self.out = nn.Conv2d(ch[0], 4 * N.OUT, 1)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, x):
+        x, skip = self.inp(x), []
+        for e, d in zip(self.enc, self.down):
+            x = e(x)
+            skip.append(x)
+            x = d(x)
+        x = self.mid(x)
+        for i in reversed(range(len(skip))):
+            x = self.dec[i](skip[i] + self.up[i](x))
+        return self.out(x)
+
+
+def box(x, n):
+    return F.avg_pool2d(F.pad(x, (n // 2,) * 4, mode="replicate"), n, 1)
+
+
+def vst(s, k, r):
+    return 2.0 / k * torch.sqrt(torch.clamp(k * s + r * r, min=0.0))
+
+
+def cubic(f):
+    return torch.stack([-.5 * f + f * f - .5 * f**3, 1 - 2.5 * f * f + 1.5 * f**3, .5 * f + 2 * f * f - 1.5 * f**3, -.5 * f * f + .5 * f**3])
+
+
+def resample(a, u):
+    """nvg.track.resample'in toplu esi. a (B,C,H,W), u (B,4): dy, dx, yatma, olcek"""
+    b, ch, h, w = a.shape
+    y, x = torch.arange(h, device=a.device, dtype=a.dtype), torch.arange(w, device=a.device, dtype=a.dtype)
+    Y, X = (y - (h - 1) / 2)[None, :, None], (x - (w - 1) / 2)[None, None]
+    dy, dx, th, zm = (u[:, i, None, None] for i in range(4))
+    ty = Y + (h - 1) / 2 + dy + th * X + zm * Y
+    iy = ty.floor()
+    wy, iy = cubic(ty - iy), iy.long()
+    g = lambda t, i, d: torch.gather(t, d, i[:, None].expand(b, ch, h, w))               # noqa: E731
+    t = sum(wy[k][:, None] * g(a, (iy - 1 + k).clamp(0, h - 1), 2) for k in range(4))
+    tx = X + (w - 1) / 2 + dx - th * Y + zm * X
+    ix = tx.floor()
+    wx, ix = cubic(tx - ix), ix.long()
+    return sum(wx[k][:, None] * g(t, (ix - 1 + k).clamp(0, w - 1), 3) for k in range(4))
+
+
+def shift(x, n, fill):
+    """nvg.pipeline.shift_fill'in toplu esi; n (B,2) tam sayi"""
+    b, c, h, w = x.shape
+    iy = torch.arange(h, device=x.device)[None] - n[:, :1]
+    ix = torch.arange(w, device=x.device)[None] - n[:, 1:]
+    ok = ((iy >= 0) & (iy < h))[:, None, :, None] & ((ix >= 0) & (ix < w))[:, None, None, :]
+    B = torch.arange(b, device=x.device)[:, None, None]
+    y = x.permute(0, 2, 3, 1)[B, iy.clamp(0, h - 1)[:, :, None], ix.clamp(0, w - 1)[:, None, :]].permute(0, 3, 1, 2)
+    return torch.where(ok, y, fill), ok
+
+
+def slope(m):
+    p = F.pad(box(m, 3), (1, 1, 1, 1), mode="replicate")
+    g = torch.maximum((p[..., 1:-1, 2:] - p[..., 1:-1, :-2]).abs(), (p[..., 2:, 1:-1] - p[..., :-2, 1:-1]).abs()) * .5
+    q = F.pad(g, (1, 1, 1, 1), mode="replicate")
+    return torch.stack([g, q[..., :-2, 1:-1], q[..., 2:, 1:-1], q[..., 1:-1, :-2], q[..., 1:-1, 2:]]).amax(0)
+
+
+def gate(cur, mem, var, black, speed):
+    """black, speed: (B,1,1,1)"""
+    z = (cur - mem) / torch.sqrt(1 + var + (C.LEVEL * (mem - black)) ** 2 + (C.SLOPE * slope(mem)) ** 2)
+    near, single = box(z, 3).abs() * 3, z.abs()
+    thr = 3.9 + 1.9 * (speed / 2).clamp(max=1)
+    block = F.interpolate(box(F.avg_pool2d(z, 2), 3).abs() * 6 - thr, scale_factor=2.0, mode="nearest")
+    g = (torch.maximum(torch.maximum(near - 4.4, single - 5.7), torch.minimum(block, near)) * .85).clamp(0, 1)
+    return g * (box(g, 3) * 2.25 + (single - 4).clamp(min=0)).clamp(max=1)
+
+
+def fuse(cur, mem, var, hold, g0, dg, ds):
+    g = (g0 + dg).clamp(0, 1)
+    hold = (hold + torch.where(box(g, 3) > C.PERSIST_G, 1.0, -1.0)).clamp(0, C.PERSIST + 1)
+    adopt = ((hold - (C.PERSIST - 1)).clamp(0, 1) + ds).clamp(0, 1)
+    base = (var / (1 + var)).clamp(min=C.MIN_WEIGHT)
+    w = torch.maximum(base, g)
+    save = torch.maximum(torch.where(adopt > 0, base, base * (1 - g)), adopt * g.clamp(min=C.ADOPT))
+    d = cur - mem
+    return mem + w * d, (1 - w) ** 2 * var + w * w, mem + save * d, (1 - save) ** 2 * var + save * save, hold
+
+
+_T = {}
+
+
+def lut_correction(x, sigma):
+    if x.device not in _T:
+        from ai.exam import ROOT
+        _T[x.device] = torch.from_numpy(C.load_table(ROOT / "models/nvg_tablo.npz").copy()).to(x.device)
+    a = box(x, 3)
+    b = box(a, 5)
+    hi, mid, br = (x - a) / sigma, (a - b) / sigma, (b - box(b, 7)) / sigma
+    with torch.no_grad():
+        i = (hi.abs() * 3).clamp(max=15).long() * 12 + (mid.abs() * 9).clamp(max=11).long()
+        i = i * 8 + (br.abs() * 12).clamp(max=7).long()
+        i = i * 4 + (box(mid.abs(), 3) * 6 - 1).clamp(0, 3).long()
+        A, B, D = (t[i] for t in _T[x.device])
+    return ((A * hi + B * mid + D * br) * (1 - .26 * (mid.abs() + br.abs() - .7).clamp(0, 1))).clamp(-C.R_MAX, C.R_MAX)
+
+
+def planes(cur, mem, var, g0, hold, hid):
+    m = F.interpolate(F.avg_pool2d(mem, 8), scale_factor=8.0, mode="bilinear", align_corners=False)
+    return torch.cat([((cur - m) * .25).clamp(-8, 8), ((mem - m) * .25).clamp(-8, 8),
+                      (box(cur - mem, 3) / torch.sqrt(var + 1)).clamp(-8, 8), var.sqrt(), g0, hold / C.PERSIST, hid], 1)
+
+
+def crisp(x):
+    return torch.sign(x) * (x.abs() - N.DEAD).clamp(min=0) / (1 - N.DEAD) + N.LEAK * x
+
+
+def step(net, cur, mem, var, hold, hid, black, speed):
+    """hizalanmis durum -> goruntu (VST birimi), hafiza, varyans, israr, gizli"""
+    g0 = gate(cur, mem, var, black, speed)
+    dg = ds = dr = 0.0
+    if net is not None:
+        o = torch.tanh(F.pixel_shuffle(net(F.pixel_unshuffle(planes(cur, mem, var, g0, hold, hid), 2)), 2))
+        dg, ds, dr, hid = crisp(o[:, :1]), crisp(o[:, 1:2]), o[:, 2:3], o[:, 3:]
+    out, nv, mem, var, hold = fuse(cur, mem, var, hold, g0, dg, ds)
+    sg = torch.sqrt(nv)
+    return out + sg * (dr - lut_correction(out, sg)).clamp(-C.R_MAX, C.R_MAX), mem, var, hold, hid
+
+
+def export(net, path):
+    net = nn.Sequential(net.cpu().eval(), nn.Tanh())
+    torch.onnx.export(net, (torch.zeros(1, 4 * N.IN, 120, 120),), str(path), input_names=["x"], output_names=["y"], opset_version=12, dynamo=False)
+
+
+def load(path, dev="cpu"):
+    k = torch.load(path, map_location=dev)
+    n = Net(*SIZES[k["size"]]).to(dev)
+    n.load_state_dict(k["net"])
+    return n.eval(), k
