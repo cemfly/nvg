@@ -160,6 +160,7 @@ API void nvg_row_fix(in_t s, out_t o)
 }
 
 /* ---- izleyici */
+#define SURE .8f                       /* uyum bunun ustundeyse onceki hiz dogru demektir */
 #define CUBIC(f, w0, w1, w2, w3)                                   \
     float w0 = ((-.5f * f + 1.0f) * f - .5f) * f;                  \
     float w1 = (1.5f * f - 2.5f) * f * f + 1.0f;                   \
@@ -317,6 +318,8 @@ static void refine(const float *m, const float *c, const float *var, float *pose
         int n = N >> lev;
         float k = (float)(1 << lev), own = lev == 2 ? .0625f : lev == 1 ? .25f : 1.0f, mid = (n - 1) * .5f, lim = mid - 1;
         const float *t = ms[lev], *g = t;
+        float X[N], wr[N];
+        for (int x = 0; x < n; x++) X[x] = x - mid;
         if (lev == 0) { box(t, s, n, n, 3); g = s; }
         memset(gy, 0, n * n * sizeof(float));
         memset(gx, 0, n * n * sizeof(float));
@@ -332,18 +335,23 @@ static void refine(const float *m, const float *c, const float *var, float *pose
             box(e, z, n, n, 3);
             double H[4][4] = {{0}}, b[4] = {0};
             for (int y = 0; y < n; y++) {
-                float Y = y - mid, a[14] = {0};
-                const float *py = gy + y * n, *px = gx + y * n, *pe = e + y * n, *pz = z + y * n, *pv = vs[lev] + y * n;
+                /* ayri basit donguler: Pi'nin derleyicisi de vektorlestirebilsin */
+                const float *restrict py = gy + y * n, *restrict px = gx + y * n, *restrict pe = e + y * n;
+                const float *restrict pz = z + y * n, *restrict pv = vs[lev] + y * n;
+                float Y = y - mid, oy = Y + u[0] + u[3] * Y, ox = u[1] + u[4] * Y, gX = 1 + u[5];
                 for (int x = 0; x < n; x++) {
-                    float X = x - mid, q = pv[x] + own, i = 1 + pz[x] * pz[x] / q;                 /* 9 z^2 / 9 */
-                    float uy = Y + u[0] + u[2] * X + u[3] * Y, ux = X + u[1] + u[4] * Y + u[5] * X;
-                    float w = (fabsf(uy) <= lim) & (fabsf(ux) <= lim) ? 1.0f / (q * i * i) : 0.0f;
-                    float A = py[x], B = px[x], C = A * X - B * Y, D = A * Y + B * X, f = pe[x];
-                    a[0] += w * A * A, a[1] += w * A * B, a[2] += w * A * C, a[3] += w * A * D;
-                    a[4] += w * B * B, a[5] += w * B * C, a[6] += w * B * D;
-                    a[7] += w * C * C, a[8] += w * C * D, a[9] += w * D * D;
-                    a[10] += w * A * f, a[11] += w * B * f, a[12] += w * C * f, a[13] += w * D * f;
+                    float q = pv[x] + own, i = 1 + pz[x] * pz[x] / q;                               /* 9 z^2 / 9 */
+                    float over = MAX(fabsf(oy + u[2] * X[x]), fabsf(ox + gX * X[x])) - lim;
+                    wr[x] = over <= 0 ? 1.0f / (q * i * i) : 0.0f;
                 }
+                float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0, s9 = 0, sa = 0, sb = 0, sc = 0, sd = 0;
+                for (int x = 0; x < n; x++) {
+                    float A = py[x], B = px[x], C = A * X[x] - B * Y, D = A * Y + B * X[x], w = wr[x];
+                    float wA = w * A, wB = w * B, wC = w * C, wD = w * D, f = pe[x];
+                    s0 += wA * A, s1 += wA * B, s2 += wA * C, s3 += wA * D, s4 += wB * B, s5 += wB * C, s6 += wB * D;
+                    s7 += wC * C, s8 += wC * D, s9 += wD * D, sa += wA * f, sb += wB * f, sc += wC * f, sd += wD * f;
+                }
+                float a[14] = {s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, sa, sb, sc, sd};
                 for (int i = 0, q = 0; i < 4; i++)
                     for (int j = i; j < 4; j++) H[i][j] += a[q++];
                 for (int i = 0; i < 4; i++) b[i] += a[10 + i];
@@ -373,11 +381,17 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     float z[D][D], f[2], best = -1e30f;
     int cand[5][2], by = 0, bx = 0;
     band(mem, m), band(cur, c);
-    half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
-    for (int y = 0; y < D; y++)
-        for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
+    double mean = 0;
+    for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
     cand[0][0] = (int)rintf(base[0] + st[0]), cand[0][1] = (int)rintf(base[1] + st[1]), cand[1][0] = cand[1][1] = 0;
-    for (int i = 2; i < 5; i++) {
+    fit(m, c, N, iclip(cand[0][0], -MAXS, MAXS), iclip(cand[0][1], -MAXS, MAXS), (float)(mean / NN), 2, f);
+    int many = f[0] > SURE && f[1] > 2 * 6.0f ? 2 : 5;          /* onceki hiz tuttuysa butun kaymalari arama */
+    if (many == 5) {
+        half(m, m2, N, .25f), half(c, c2, N, .25f), half(m2, m4, 120, .25f), half(c2, c4, 120, .25f);
+        for (int y = 0; y < D; y++)
+            for (int x = 0; x < D; x++) fit(m4, c4, 60, y - R, x - R, 0, 1, f), z[y][x] = f[1];
+    }
+    for (int i = 2; i < many; i++) {
         int py = 0, px = 0;
         for (int y = 0; y < D; y++)
             for (int x = 0; x < D; x++) if (z[y][x] > z[py][px]) py = y, px = x;
@@ -391,7 +405,7 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
                 if (f[1] > top) top = f[1], cand[i][0] = 2 * y, cand[i][1] = 2 * x;
             }
     }
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < many; i++)
         for (int j = 0; j < 5; j++) {
             int y = iclip(cand[i][0] + (j == 1) - (j == 2), -N + 8, N - 8), x = iclip(cand[i][1] + (j == 3) - (j == 4), -N + 8, N - 8);
             fit(m, c, N, y, x, 0, 3, f);
@@ -405,8 +419,6 @@ API int nvg_track(in_t mem, in_t cur, in_t var, in_t base, out_t st, out_t pose)
     far = MAX(fabsf(by - pred[0]), fabsf(bx - pred[1]));                       /* ani hareket: gecmise guvenme */
     float jerk = far > 3 * st[5] + 1 ? 16.0f : st[5];
     refine(m, c, var, pose, pred, jerk, info);
-    double mean = 0;
-    for (int y = 0; y < N; y++) { float t = 0; for (int x = 0; x < N; x++) t += var[y * N + x]; mean += t; }
     fit(m, c, N, iclip((int)rintf(pose[0]), -MAXS, MAXS), iclip((int)rintf(pose[1]), -MAXS, MAXS), (float)(mean / NN), 1, f);
     st[3] = f[0], st[4] = f[1];
     int sane = MAX(fabsf(pose[0]), fabsf(pose[1])) <= MAXS;

@@ -21,6 +21,7 @@ TURN_STD, ZOOM_STD = 0.004, 0.0025 # yatma ve yaklasmanin kare basina olagan deg
 STILL = (0.0,) * 6
 Z_MIN = 6.0                        # eslesmenin gurultuden ayrilma derecesi (std): altinda hareket olculemez
 FIT_MIN = 0.45                     # dogru hizada ~1, yanlista ~0
+SURE = 0.8                         # onceki hizin gosterdigi yer bu kadar uyuyorsa butun kaymalar aranmaz (Pi'de zaman)
 _C = {}
 
 
@@ -182,7 +183,10 @@ class Tracker:
     def find(self, mem, cur, var, base=STILL):
         m, c = _band(np.float32(mem)), _band(np.float32(cur))
         by, bx, *lin = base
-        cand = {(int(round(by + self.vel[0])), int(round(bx + self.vel[1]))), (0, 0), *search(m, c)}
+        noise = float(np.mean(var))
+        guess = int(np.rint(by + self.vel[0])), int(np.rint(bx + self.vel[1]))
+        score, z = fit(m, c, *(int(np.clip(v, -MAX_SHIFT, MAX_SHIFT)) for v in guess), noise=noise, st=2)
+        cand = {guess, (0, 0), *([] if score > SURE and z > 2 * Z_MIN else search(m, c))}
         near = {(y + i, x + j) for y, x in cand for i, j in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
         best = max(near, key=lambda d: fit(m, c, *d, st=3)[1])
         pred = (by + self.vel[0], bx + self.vel[1], *lin)
@@ -190,7 +194,7 @@ class Tracker:
         jerk = JERK[1] * 4 if far else self.jerk
         pose, info = refine(m, c, var, (float(best[0]), float(best[1]), *lin), pred, jerk)
         n = tuple(int(np.clip(round(v), -MAX_SHIFT, MAX_SHIFT)) for v in pose[:2])
-        self.score, self.z = fit(m, c, *n, noise=float(np.mean(var)), st=1)
+        self.score, self.z = fit(m, c, *n, noise=noise, st=1)
         sane = max(abs(pose[0]), abs(pose[1])) <= MAX_SHIFT and max(abs(v) for v in pose[2:]) < .15
         if sane and self.score >= FIT_MIN and self.z >= Z_MIN:
             miss = 0.0                                   # hizin olculen degisimi (tahmine cekilmeden onceki hali)
