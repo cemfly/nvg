@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -76,6 +77,14 @@ def test_two_eyes_run_side_by_side(tmp_path):
     assert last["sag"] == last["sol"] == pytest.approx(.168, abs=.001) and duty["sol"][-1] == duty["sag"][-1] == 0
 
 
+def _old(home, seconds=15):
+    """eski surumun biraktigi iz. Betik onu arka planda acar ve beklemeden biter, yazilmasi bir an surebilir"""
+    f, end = home / "eski.txt", time.monotonic() + seconds
+    while not (f.exists() and f.read_text().strip()) and time.monotonic() < end:
+        time.sleep(.05)
+    return f.read_text().strip() if f.exists() else "acilmadi"
+
+
 @pytest.fixture
 def pi(tmp_path):
     """~/nvg06 = bu depo; crontab, vcgencmd ve journalctl sahte; acilis satirindaki 'eski surum' bir iz dosyasi birakir"""
@@ -106,7 +115,7 @@ def test_measuring_script_restores_the_old_picture(pi):
     assert "=== OLCUM" in r.stdout and "0x0" in r.stdout and "cikis kodu 0" in r.stdout and "eski goruntu geri aciliyor" in r.stdout, r.stdout[-1500:]
     s = _last(pi.home)
     assert s["kisma"] == 0 and not s["bilgi"]["ag"] and "gunluk.txt" in os.listdir(sorted((pi.home / "nvg_olcum").iterdir())[-1])
-    assert (pi.home / "eski.txt").read_text().strip() == "acildi"
+    assert _old(pi.home) == "acildi"
     assert "FPS" in pi("ozet").stdout
 
 
