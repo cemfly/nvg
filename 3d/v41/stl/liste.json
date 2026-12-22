@@ -1,0 +1,1073 @@
+[
+ {
+  "dosya": "T01_kovan_SAG.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 17.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 13.813,
+  "olcu": [
+   51.7,
+   48.8,
+   69.6
+  ],
+  "ucgen": 64564
+ },
+ {
+  "dosya": "T01_kovan_SOL.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 1,
+  "gram": 17.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 13.813,
+  "olcu": [
+   51.7,
+   48.8,
+   69.6
+  ],
+  "ucgen": 64564
+ },
+ {
+  "dosya": "T02_orta_govde_SAG.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 14.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 13.06,
+  "olcu": [
+   64.8,
+   48.8,
+   21.9
+  ],
+  "ucgen": 34892
+ },
+ {
+  "dosya": "T02_orta_govde_SOL.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 1,
+  "gram": 14.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 13.06,
+  "olcu": [
+   64.8,
+   48.8,
+   21.9
+  ],
+  "ucgen": 34892
+ },
+ {
+  "dosya": "T03_siperlik.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 13.9,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 11.243,
+  "olcu": [
+   46.4,
+   46.4,
+   39.3
+  ],
+  "ucgen": 29592
+ },
+ {
+  "dosya": "T04_ekran_tasiyici.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 3.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 2.667,
+  "olcu": [
+   42.3,
+   45.5,
+   6.6
+  ],
+  "ucgen": 4164
+ },
+ {
+  "dosya": "T05_mercek_halkasi.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 0.8,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.633,
+  "olcu": [
+   34.8,
+   34.1,
+   6.0
+  ],
+  "ucgen": 1086
+ },
+ {
+  "dosya": "T06a_ara_halka_0.5.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 0.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.052,
+  "olcu": [
+   34.1,
+   34.1,
+   0.5
+  ],
+  "ucgen": 752
+ },
+ {
+  "dosya": "T06b_ara_halka_1.0.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 0.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.104,
+  "olcu": [
+   34.1,
+   34.1,
+   1.0
+  ],
+  "ucgen": 752
+ },
+ {
+  "dosya": "T06c_ara_halka_1.5.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 0.2,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.156,
+  "olcu": [
+   34.1,
+   34.1,
+   1.5
+  ],
+  "ucgen": 752
+ },
+ {
+  "dosya": "T06d_ara_halka_2.0.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 0.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.208,
+  "olcu": [
+   34.1,
+   34.1,
+   2.0
+  ],
+  "ucgen": 752
+ },
+ {
+  "dosya": "T07_goz_lastigi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 6.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 5.199,
+  "olcu": [
+   45.2,
+   45.2,
+   16.7
+  ],
+  "ucgen": 10480
+ },
+ {
+  "dosya": "T08_on_lastik_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 2,
+  "gram": 5.9,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.914,
+  "olcu": [
+   44.0,
+   44.0,
+   14.2
+  ],
+  "ucgen": 10480
+ },
+ {
+  "dosya": "T09_tup_kapagi_SAG.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 1.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.326,
+  "olcu": [
+   15.4,
+   22.7,
+   29.8
+  ],
+  "ucgen": 4930
+ },
+ {
+  "dosya": "T09_tup_kapagi_SOL.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 1,
+  "gram": 1.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.326,
+  "olcu": [
+   15.4,
+   22.7,
+   29.8
+  ],
+  "ucgen": 4930
+ },
+ {
+  "dosya": "B01_kopru_govde.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 19.9,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 18.258,
+  "olcu": [
+   71.0,
+   53.6,
+   20.7
+  ],
+  "ucgen": 28684
+ },
+ {
+  "dosya": "B02_kopru_kapak.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 9.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 7.629,
+  "olcu": [
+   18.2,
+   53.1,
+   65.8
+  ],
+  "ucgen": 29800
+ },
+ {
+  "dosya": "B03_yuz_maskesi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 1.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.444,
+  "olcu": [
+   22.3,
+   50.0,
+   2.9
+  ],
+  "ucgen": 5682
+ },
+ {
+  "dosya": "B04_tac.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 3.4,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 3.737,
+  "olcu": [
+   23.4,
+   23.4,
+   11.2
+  ],
+  "ucgen": 13922
+ },
+ {
+  "dosya": "B05_IR_takozu.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 0.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.584,
+  "olcu": [
+   11.0,
+   16.2,
+   4.7
+  ],
+  "ucgen": 388
+ },
+ {
+  "dosya": "B06_kor_gobek_FAZ1.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 0,
+  "gram": 1.9,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.933,
+  "olcu": [
+   14.4,
+   14.4,
+   14.0
+  ],
+  "ucgen": 416
+ },
+ {
+  "dosya": "B07_pencere_tapasi_FAZ1_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 0,
+  "gram": 0.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.246,
+  "olcu": [
+   16.4,
+   1.8,
+   11.0
+  ],
+  "ucgen": 270
+ },
+ {
+  "dosya": "C01_catal.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 13.0,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 11.966,
+  "olcu": [
+   54.2,
+   51.0,
+   21.5
+  ],
+  "ucgen": 54112
+ },
+ {
+  "dosya": "C02_catal_kapagi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 2.8,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 2.295,
+  "olcu": [
+   61.5,
+   36.0,
+   1.9
+  ],
+  "ucgen": 506
+ },
+ {
+  "dosya": "C03_cekirdek.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 20.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 18.577,
+  "olcu": [
+   40.2,
+   91.9,
+   44.0
+  ],
+  "ucgen": 68232
+ },
+ {
+  "dosya": "C04_alin_pedi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 16.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 18.448,
+  "olcu": [
+   94.9,
+   45.1,
+   7.5
+  ],
+  "ucgen": 3048
+ },
+ {
+  "dosya": "C05_topuz.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 2,
+  "adet_faz2": 2,
+  "gram": 3.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.081,
+  "olcu": [
+   25.0,
+   25.0,
+   10.1
+  ],
+  "ucgen": 12182
+ },
+ {
+  "dosya": "C06_vida_tapasi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 2,
+  "adet_faz2": 2,
+  "gram": 0.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.092,
+  "olcu": [
+   9.8,
+   9.8,
+   1.3
+  ],
+  "ucgen": 348
+ },
+ {
+  "dosya": "C07_kablo_bandi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 19.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 15.932,
+  "olcu": [
+   223.2,
+   30.0,
+   5.0
+  ],
+  "ucgen": 12986
+ },
+ {
+  "dosya": "C08_bant_ic_kapagi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 3.8,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 3.13,
+  "olcu": [
+   206.2,
+   18.4,
+   1.3
+  ],
+  "ucgen": 76
+ },
+ {
+  "dosya": "C09_yan_kanat_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 5.2,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.286,
+  "olcu": [
+   47.7,
+   36.0,
+   5.0
+  ],
+  "ucgen": 9010
+ },
+ {
+  "dosya": "C10_tepe_baglantisi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 2.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 2.243,
+  "olcu": [
+   24.7,
+   33.2,
+   5.0
+  ],
+  "ucgen": 6360
+ },
+ {
+  "dosya": "C11_yuva_tapasi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 0.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.612,
+  "olcu": [
+   7.3,
+   28.4,
+   4.4
+  ],
+  "ucgen": 514
+ },
+ {
+  "dosya": "R01_arka_kabuk.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 49.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 39.954,
+  "olcu": [
+   138.0,
+   48.1,
+   116.0
+  ],
+  "ucgen": 105012
+ },
+ {
+  "dosya": "R02_ic_sasi.stl",
+  "malzeme": "PETG/PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 35.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 28.64,
+  "olcu": [
+   134.6,
+   39.3,
+   112.3
+  ],
+  "ucgen": 31648
+ },
+ {
+  "dosya": "R03_batarya_kapagi.stl",
+  "malzeme": "PETG/PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 10.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 8.302,
+  "olcu": [
+   68.8,
+   106.4,
+   13.1
+  ],
+  "ucgen": 1768
+ },
+ {
+  "dosya": "R04a_yastik_sol_ust_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 11.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 29.605,
+  "olcu": [
+   58.4,
+   62.2,
+   15.2
+  ],
+  "ucgen": 17378
+ },
+ {
+  "dosya": "R04b_yastik_sol_alt_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 9.0,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 23.159,
+  "olcu": [
+   56.0,
+   39.2,
+   18.0
+  ],
+  "ucgen": 15576
+ },
+ {
+  "dosya": "R04c_yastik_sag_ust_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 11.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 29.605,
+  "olcu": [
+   58.4,
+   62.2,
+   15.2
+  ],
+  "ucgen": 17378
+ },
+ {
+  "dosya": "R04d_yastik_sag_alt_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 9.0,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 23.159,
+  "olcu": [
+   56.0,
+   39.2,
+   18.0
+  ],
+  "ucgen": 15576
+ },
+ {
+  "dosya": "R05_USB_tapasi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 0.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 0.452,
+  "olcu": [
+   20.5,
+   12.6,
+   4.4
+  ],
+  "ucgen": 376
+ },
+ {
+  "dosya": "kask/K01_kask_pedi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 18.8,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 26.903,
+  "olcu": [
+   94.9,
+   45.1,
+   10.8
+  ],
+  "ucgen": 7064
+ },
+ {
+  "dosya": "kask/K02A_uzun_catal.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 12.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 11.435,
+  "olcu": [
+   63.4,
+   51.0,
+   22.5
+  ],
+  "ucgen": 50232
+ },
+ {
+  "dosya": "kask/K03A_uzun_catal_kapagi_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 3.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 3.088,
+  "olcu": [
+   77.2,
+   36.0,
+   1.9
+  ],
+  "ucgen": 506
+ },
+ {
+  "dosya": "kask/K04S_on_kanca_agiz9_inis6.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 4.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.249,
+  "olcu": [
+   21.6,
+   17.7,
+   28.0
+  ],
+  "ucgen": 474
+ },
+ {
+  "dosya": "kask/K04S_on_kanca_agiz9_inis13.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 5.4,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 5.516,
+  "olcu": [
+   21.5,
+   24.7,
+   28.0
+  ],
+  "ucgen": 470
+ },
+ {
+  "dosya": "kask/K04M_on_kanca_agiz19_inis6.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 5.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 5.547,
+  "olcu": [
+   31.6,
+   18.3,
+   28.0
+  ],
+  "ucgen": 478
+ },
+ {
+  "dosya": "kask/K04M_on_kanca_agiz19_inis13.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 6.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 6.814,
+  "olcu": [
+   31.5,
+   25.3,
+   28.0
+  ],
+  "ucgen": 470
+ },
+ {
+  "dosya": "kask/K04L_on_kanca_agiz31_inis6.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 7.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 7.856,
+  "olcu": [
+   43.6,
+   19.5,
+   28.0
+  ],
+  "ucgen": 478
+ },
+ {
+  "dosya": "kask/K04L_on_kanca_agiz31_inis13.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 8.0,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 9.125,
+  "olcu": [
+   43.5,
+   26.5,
+   28.0
+  ],
+  "ucgen": 470
+ },
+ {
+  "dosya": "kask/K05S_arka_kanca_agiz9.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 7.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 6.083,
+  "olcu": [
+   15.2,
+   29.6,
+   39.0
+  ],
+  "ucgen": 292
+ },
+ {
+  "dosya": "kask/K05M_arka_kanca_agiz19.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 8.8,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 7.896,
+  "olcu": [
+   25.2,
+   30.2,
+   39.0
+  ],
+  "ucgen": 292
+ },
+ {
+  "dosya": "kask/K05L_arka_kanca_agiz31.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 10.9,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 11.09,
+  "olcu": [
+   37.2,
+   31.4,
+   39.0
+  ],
+  "ucgen": 292
+ },
+ {
+  "dosya": "kask/K02B_uzun_catal_yuksek.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 13.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 12.963,
+  "olcu": [
+   72.8,
+   51.0,
+   22.5
+  ],
+  "ucgen": 52238
+ },
+ {
+  "dosya": "kask/K03B_uzun_catal_kapagi_yuksek_TPU.stl",
+  "malzeme": "TPU",
+  "adet_faz1": 0,
+  "adet_faz2": 0,
+  "gram": 4.5,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 3.713,
+  "olcu": [
+   86.6,
+   36.0,
+   1.9
+  ],
+  "ucgen": 508
+ },
+ {
+  "dosya": "kuponlar/D1_delik_insert.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 15.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 12.212,
+  "olcu": [
+   66.0,
+   28.0,
+   7.0
+  ],
+  "ucgen": 4296
+ },
+ {
+  "dosya": "kuponlar/D2_mercek_yuvasi.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 5.2,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.218,
+  "olcu": [
+   40.1,
+   40.1,
+   14.1
+  ],
+  "ucgen": 12392
+ },
+ {
+  "dosya": "kuponlar/D3a_siperlik_yuvasi.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 6.4,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 5.13,
+  "olcu": [
+   48.5,
+   48.5,
+   7.7
+  ],
+  "ucgen": 12782
+ },
+ {
+  "dosya": "kuponlar/D3b_siperlik_boynu.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 5.7,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 4.56,
+  "olcu": [
+   46.4,
+   46.4,
+   10.1
+  ],
+  "ucgen": 12258
+ },
+ {
+  "dosya": "kuponlar/D4_tac_yuvasi.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 1.6,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.275,
+  "olcu": [
+   28.8,
+   32.1,
+   6.8
+  ],
+  "ucgen": 854
+ },
+ {
+  "dosya": "kuponlar/D5a_mafsal_kol.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 3.2,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 2.569,
+  "olcu": [
+   25.4,
+   21.4,
+   15.5
+  ],
+  "ucgen": 12764
+ },
+ {
+  "dosya": "kuponlar/D5b_mafsal_pilon.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 2.1,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 1.692,
+  "olcu": [
+   21.4,
+   18.4,
+   6.0
+  ],
+  "ucgen": 4766
+ },
+ {
+  "dosya": "kuponlar/D6_serit_katlama_mastari.stl",
+  "malzeme": "PLA",
+  "adet_faz1": 1,
+  "adet_faz2": 1,
+  "gram": 3.3,
+  "su_gecirmez": true,
+  "yonler": true,
+  "govde": 1,
+  "hacim_cm3": 2.622,
+  "olcu": [
+   70.4,
+   24.4,
+   2.4
+  ],
+  "ucgen": 110
+ }
+]

@@ -1,0 +1,815 @@
+{
+ "NVG41_1_PLA_Metal": {
+  "malzeme": "pla",
+  "tablalar": [
+   {
+    "ad": "0 Deneme parcalari - once bunu bas",
+    "parcalar": [
+     {
+      "dosya": "kuponlar/D3a_siperlik_yuvasi",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D3b_siperlik_boynu",
+      "x": 124.0,
+      "y": 70.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D1_delik_insert",
+      "x": 79.0,
+      "y": 123.0,
+      "donme": 90,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D6_serit_katlama_mastari",
+      "x": 167.0,
+      "y": 123.0,
+      "donme": 90,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D2_mercek_yuvasi",
+      "x": 124.0,
+      "y": 175.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D4_tac_yuvasi",
+      "x": 168.0,
+      "y": 174.0,
+      "donme": 90,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D5a_mafsal_kol",
+      "x": 84.0,
+      "y": 174.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "kuponlar/D5b_mafsal_pilon",
+      "x": 124.0,
+      "y": 71.0,
+      "donme": 0,
+      "ayar": {}
+     }
+    ]
+   },
+   {
+    "ad": "1 Sag tup (Faz 1)",
+    "parcalar": [
+     {
+      "dosya": "T02_orta_govde_SAG",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 294.0,
+      "ayar": {
+       "seam_position": "back"
+      }
+     },
+     {
+      "dosya": "T01_kovan_SAG",
+      "x": 126.0,
+      "y": 65.0,
+      "donme": 45.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "4"
+      }
+     },
+     {
+      "dosya": "T03_siperlik",
+      "x": 182.0,
+      "y": 135.0,
+      "donme": 270.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     },
+     {
+      "dosya": "T04_ekran_tasiyici",
+      "x": 71.0,
+      "y": 104.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T05_mercek_halkasi",
+      "x": 101.0,
+      "y": 175.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06a_ara_halka_0.5",
+      "x": 147.0,
+      "y": 176.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06b_ara_halka_1.0",
+      "x": 68.0,
+      "y": 151.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06c_ara_halka_1.5",
+      "x": 180.0,
+      "y": 85.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06d_ara_halka_2.0",
+      "x": 70.0,
+      "y": 57.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T09_tup_kapagi_SAG",
+      "x": 181.0,
+      "y": 185.0,
+      "donme": 0.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "6"
+      }
+     },
+     {
+      "dosya": "B06_kor_gobek_FAZ1",
+      "x": 122.0,
+      "y": 128.0,
+      "donme": 0,
+      "ayar": {}
+     }
+    ]
+   },
+   {
+    "ad": "2 Kopru + catal + cekirdek",
+    "parcalar": [
+     {
+      "dosya": "B01_kopru_govde",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 270.0,
+      "ayar": {
+       "seam_position": "back",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "0"
+      }
+     },
+     {
+      "dosya": "C03_cekirdek",
+      "x": 124.0,
+      "y": 55.0,
+      "donme": 270.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "1"
+      }
+     },
+     {
+      "dosya": "C01_catal",
+      "x": 194.0,
+      "y": 125.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "1"
+      }
+     },
+     {
+      "dosya": "B02_kopru_kapak",
+      "x": 124.0,
+      "y": 188.0,
+      "donme": 270.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "6",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "0"
+      }
+     },
+     {
+      "dosya": "C05_topuz",
+      "x": 82.0,
+      "y": 140.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "C05_topuz",
+      "x": 74.0,
+      "y": 109.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "B04_tac",
+      "x": 72.0,
+      "y": 172.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     },
+     {
+      "dosya": "B05_IR_takozu",
+      "x": 167.0,
+      "y": 172.0,
+      "donme": 90,
+      "ayar": {}
+     }
+    ]
+   },
+   {
+    "ad": "3 Arka kabuk",
+    "parcalar": [
+     {
+      "dosya": "R01_arka_kabuk",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "0"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "4 Ic sasi (PETG varsa bunu ve B05i PETG projesinden bas)",
+    "parcalar": [
+     {
+      "dosya": "R03_batarya_kapagi",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "R02_ic_sasi",
+      "x": 124.0,
+      "y": 200.0,
+      "donme": 180.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "8",
+       "wall_loops": "4",
+       "outer_wall_speed": "40",
+       "inner_wall_speed": "60",
+       "sparse_infill_speed": "80",
+       "internal_solid_infill_speed": "80"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "5 Sol tup (Faz 2)",
+    "parcalar": [
+     {
+      "dosya": "T02_orta_govde_SOL",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 246.0,
+      "ayar": {
+       "seam_position": "back"
+      }
+     },
+     {
+      "dosya": "T01_kovan_SOL",
+      "x": 122.0,
+      "y": 65.0,
+      "donme": 135.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "4"
+      }
+     },
+     {
+      "dosya": "T03_siperlik",
+      "x": 66.0,
+      "y": 135.0,
+      "donme": 270.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     },
+     {
+      "dosya": "T04_ekran_tasiyici",
+      "x": 178.0,
+      "y": 135.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T05_mercek_halkasi",
+      "x": 145.0,
+      "y": 176.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06a_ara_halka_0.5",
+      "x": 100.0,
+      "y": 176.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06b_ara_halka_1.0",
+      "x": 172.0,
+      "y": 88.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06c_ara_halka_1.5",
+      "x": 68.0,
+      "y": 85.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T06d_ara_halka_2.0",
+      "x": 186.0,
+      "y": 182.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T09_tup_kapagi_SOL",
+      "x": 66.0,
+      "y": 185.0,
+      "donme": 180.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "6"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "6 Kask takimi (once kaskini olc)",
+    "parcalar": [
+     {
+      "dosya": "kask/K02A_uzun_catal",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "1"
+      }
+     },
+     {
+      "dosya": "kask/K05M_arka_kanca_agiz19",
+      "x": 124.0,
+      "y": 66.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04M_on_kanca_agiz19_inis6",
+      "x": 124.0,
+      "y": 179.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "7 Kask obur boylar (uyani birak, gerisini sil)",
+    "parcalar": [
+     {
+      "dosya": "kask/K02B_uzun_catal_yuksek",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "enable_support": "1",
+       "support_type": "tree(auto)",
+       "support_on_build_plate_only": "1"
+      }
+     },
+     {
+      "dosya": "kask/K05L_arka_kanca_agiz31",
+      "x": 124.0,
+      "y": 63.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04L_on_kanca_agiz31_inis13",
+      "x": 124.0,
+      "y": 183.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04L_on_kanca_agiz31_inis6",
+      "x": 68.0,
+      "y": 104.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04M_on_kanca_agiz19_inis13",
+      "x": 192.0,
+      "y": 119.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04S_on_kanca_agiz9_inis13",
+      "x": 66.0,
+      "y": 159.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K05S_arka_kanca_agiz9",
+      "x": 175.0,
+      "y": 72.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     },
+     {
+      "dosya": "kask/K04S_on_kanca_agiz9_inis6",
+      "x": 174.0,
+      "y": 174.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "5",
+       "wall_loops": "5"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "NVG41_2_TPU95A": {
+  "malzeme": "tpu",
+  "tablalar": [
+   {
+    "ad": "1 On unite (Faz 1)",
+    "parcalar": [
+     {
+      "dosya": "C04_alin_pedi_TPU",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "12%"
+      }
+     },
+     {
+      "dosya": "C02_catal_kapagi_TPU",
+      "x": 124.0,
+      "y": 76.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T07_goz_lastigi_TPU",
+      "x": 118.0,
+      "y": 176.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T08_on_lastik_TPU",
+      "x": 171.0,
+      "y": 170.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "C09_yan_kanat_TPU",
+      "x": 55.0,
+      "y": 129.0,
+      "donme": 90,
+      "ayar": {
+       "wall_loops": "4",
+       "sparse_infill_density": "100%",
+       "sparse_infill_pattern": "zig-zag"
+      }
+     },
+     {
+      "dosya": "B03_yuz_maskesi_TPU",
+      "x": 189.0,
+      "y": 118.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "C10_tepe_baglantisi_TPU",
+      "x": 74.0,
+      "y": 77.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "4",
+       "sparse_infill_density": "100%",
+       "sparse_infill_pattern": "zig-zag"
+      }
+     },
+     {
+      "dosya": "R05_USB_tapasi_TPU",
+      "x": 80.0,
+      "y": 169.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     },
+     {
+      "dosya": "C11_yuva_tapasi_TPU",
+      "x": 169.0,
+      "y": 76.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     },
+     {
+      "dosya": "C06_vida_tapasi_TPU",
+      "x": 120.0,
+      "y": 170.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "C06_vida_tapasi_TPU",
+      "x": 169.0,
+      "y": 166.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "B07_pencere_tapasi_FAZ1_TPU",
+      "x": 146.0,
+      "y": 55.0,
+      "donme": 0,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "2 Kablo bandi + arka yastiklar",
+    "parcalar": [
+     {
+      "dosya": "C07_kablo_bandi_TPU",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "4",
+       "sparse_infill_density": "100%",
+       "sparse_infill_pattern": "zig-zag"
+      }
+     },
+     {
+      "dosya": "C08_bant_ic_kapagi_TPU",
+      "x": 124.0,
+      "y": 93.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "R04a_yastik_sol_ust_TPU",
+      "x": 124.0,
+      "y": 175.0,
+      "donme": 90,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "10%"
+      }
+     },
+     {
+      "dosya": "R04c_yastik_sag_ust_TPU",
+      "x": 124.0,
+      "y": 48.0,
+      "donme": 90,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "10%"
+      }
+     },
+     {
+      "dosya": "R04b_yastik_sol_alt_TPU",
+      "x": 60.0,
+      "y": 166.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "10%"
+      }
+     },
+     {
+      "dosya": "R04d_yastik_sag_alt_TPU",
+      "x": 182.0,
+      "y": 174.0,
+      "donme": 90,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "10%"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "3 Sol tup (Faz 2)",
+    "parcalar": [
+     {
+      "dosya": "T07_goz_lastigi_TPU",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "T08_on_lastik_TPU",
+      "x": 102.0,
+      "y": 78.0,
+      "donme": 0,
+      "ayar": {}
+     }
+    ]
+   },
+   {
+    "ad": "4 Kask takimi",
+    "parcalar": [
+     {
+      "dosya": "kask/K01_kask_pedi_TPU",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "2",
+       "sparse_infill_density": "12%"
+      }
+     },
+     {
+      "dosya": "kask/K03A_uzun_catal_kapagi_TPU",
+      "x": 124.0,
+      "y": 76.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "C09_yan_kanat_TPU",
+      "x": 131.0,
+      "y": 170.0,
+      "donme": 0,
+      "ayar": {
+       "wall_loops": "4",
+       "sparse_infill_density": "100%",
+       "sparse_infill_pattern": "zig-zag"
+      }
+     },
+     {
+      "dosya": "C11_yuva_tapasi_TPU",
+      "x": 83.0,
+      "y": 159.0,
+      "donme": 90,
+      "ayar": {
+       "brim_type": "outer_only",
+       "brim_width": "3"
+      }
+     }
+    ]
+   },
+   {
+    "ad": "5 Yuksek kenarli kask (istege bagli)",
+    "parcalar": [
+     {
+      "dosya": "kask/K03B_uzun_catal_kapagi_yuksek_TPU",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {}
+     }
+    ]
+   }
+  ]
+ },
+ "NVG41_3_PETG_ic_sasi": {
+  "malzeme": "petg",
+  "tablalar": [
+   {
+    "ad": "Ic sasi + IR takozu (PETG)",
+    "parcalar": [
+     {
+      "dosya": "R03_batarya_kapagi",
+      "x": 124.0,
+      "y": 124.0,
+      "donme": 0,
+      "ayar": {}
+     },
+     {
+      "dosya": "R02_ic_sasi",
+      "x": 124.0,
+      "y": 200.0,
+      "donme": 180.0,
+      "ayar": {
+       "seam_position": "back",
+       "brim_type": "outer_only",
+       "brim_width": "8",
+       "wall_loops": "4",
+       "outer_wall_speed": "40",
+       "inner_wall_speed": "60",
+       "sparse_infill_speed": "80",
+       "internal_solid_infill_speed": "80"
+      }
+     },
+     {
+      "dosya": "B05_IR_takozu",
+      "x": 166.0,
+      "y": 123.0,
+      "donme": 0,
+      "ayar": {}
+     }
+    ]
+   }
+  ]
+ }
+}
