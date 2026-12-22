@@ -6,10 +6,6 @@ Boylece Processor'in esikleri anlamini korur, ama deger 8 bite yuvarlanmaz ve si
 dusen gurultu kirpilmaz. 14 Ara 2026 olcumu: ince ayrintida sinyal/gurultu gucu ISP'nin 3.5-6 kati.
 """
 import ctypes
-import os
-import shutil
-import subprocess
-from pathlib import Path
 
 import numpy as np
 
@@ -45,18 +41,9 @@ def bin6_numpy(raw):
 def load_native(log=print):
     """bin6.c'yi gerekirse derleyip yukler; olmazsa numpy yolu kalir (yavas, ayni sonuc)"""
     global _native
-    src = Path(__file__).with_name("bin6.c")
-    lib = src.with_suffix(".so")
     try:
-        if not lib.exists() or lib.stat().st_mtime < src.stat().st_mtime:
-            cc = shutil.which("gcc") or shutil.which("cc")
-            if cc is None:
-                raise RuntimeError("C derleyici yok")
-            tmp = lib.with_suffix(f".{os.getpid()}.tmp")       # yarim kalan derleme kullanilmasin
-            subprocess.run([cc, "-O3", "-march=native", "-shared", "-fPIC", "-o", str(tmp), str(src)],
-                           check=True, capture_output=True, timeout=60)
-            os.replace(tmp, lib)
-        fn = ctypes.CDLL(str(lib)).bin6
+        from nvg import native
+        fn = native.load("bin6").bin6
         fn.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_int]
         fn.restype = None
         _native = fn
@@ -105,7 +92,7 @@ def to_y(sums, scale=1.0):
     return _LUT.take(sums, mode="clip")
 
 
-_TONE = 219 / np.log1p((WHITE - BLACK) / KNEE)
+_TONE = float(219 / np.log1p((WHITE - BLACK) / KNEE))     # np.float64 sabiti numpy 2'de kareyi 64 bite cevirir
 
 
 def tone(s):
@@ -133,11 +120,18 @@ def load_dark(path, hflip=False, vflip=False, log=print):
     return np.ascontiguousarray(d[::-1 if vflip else 1, ::-1 if hflip else 1])
 
 
-def from_request(req, scale=1.0):
-    """picamera2 istegi -> 240x240 float32 Y esdegeri; tampon kopyalanmadan okunur"""
+def linear_dn(sums):
+    """6x6 toplam -> siyahin ustundeki DN (float32); gurultu siyahin altina da duser, kirpilmaz"""
+    return np.float32(sums) * np.float32(1 / BIN ** 2) - np.float32(DARK)
+
+
+def from_request(req, scale=1.0, linear=False):
+    """picamera2 istegi -> 240x240 float32: Y esdegeri ya da (linear) ham DN; tampon kopyalanmadan okunur"""
     try:
         from picamera2 import MappedArray
     except ImportError:                        # PC testleri
-        return to_y(bin6(as_bayer(req.make_array("raw"))), scale)
-    with MappedArray(req, "raw", write=False) as m:
-        return to_y(bin6(as_bayer(m.array)), scale)
+        sums = bin6(as_bayer(req.make_array("raw")))
+    else:
+        with MappedArray(req, "raw", write=False) as m:
+            sums = bin6(as_bayer(m.array))
+    return linear_dn(sums) if linear else to_y(sums, scale)

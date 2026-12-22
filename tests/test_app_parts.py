@@ -195,6 +195,25 @@ def test_light_turned_on_while_moving_releases_exposure():
     assert cam.sent[-1] == {"ExposureTime": 0} and not src.motion
 
 
+def test_long_exposure_changes_frame_rate_and_comes_back():
+    cam = _ExpCam()
+    src = FrameSource(Config(raw=True, core=True, core_long_ms=133), log=lambda *_: None, factory=lambda: cam)
+    src.open()
+    src.read()
+    for on in (True, True, False, False):
+        src.set_long(on)
+    slow, back = {"FrameDurationLimits": (133000, 133000), "ExposureTime": 133000}, {"FrameDurationLimits": (50000, 66666), "ExposureTime": 0}
+    assert cam.sent == [slow, back]                          # yalniz degisince gonderilir
+    src.set_motion(True)
+    src.set_long(True)                                       # donerken uzun pozlama yok
+    assert cam.sent[2:] == [{"ExposureTime": 33000}]
+    src.set_motion(False)
+    src.set_long(True)
+    src.linear = False                                       # cekirdek birakildi: klasik modlar uzun pozlamayi bilmez
+    src.set_long(True)
+    assert cam.sent[-2:] == [slow, back]
+
+
 def _failing_open(src, fails):
     """_open yerine: fails(raw_on) dogruysa hata verir"""
     def op():

@@ -20,8 +20,11 @@ MODE_NAMES = {"normal": "normal", "ai": "YZ", "deep": "DERIN KARANLIK", "memory"
 
 
 def status_line(fps, cpu, md, proc, raw=False):
-    s = (f"{fps:.1f} FPS | CPU %{cpu:.0f} | pozlama {md.get('ExposureTime', 0) / 1000:.0f} ms | "
-         f"analog {md.get('AnalogueGain', 0):.1f}x | ISP dijital {md.get('DigitalGain', 0):.2f}x | "
+    head = (f"{fps:.1f} FPS | CPU %{cpu:.0f} | pozlama {md.get('ExposureTime', 0) / 1000:.0f} ms | "
+            f"analog {md.get('AnalogueGain', 0):.1f}x | ")
+    if hasattr(proc, "status"):                       # 0.6 cekirdegi
+        return f"{head}lux {md.get('Lux', 0):.1f} | {proc.status()}"
+    s = (f"{head}ISP dijital {md.get('DigitalGain', 0):.2f}x | "
          f"lux {md.get('Lux', 0):.1f} | germe {proc.gain:.1f}x | mod {MODE_NAMES[proc.mode]}")
     if raw:
         s += " | ham"
@@ -49,7 +52,11 @@ def main(argv=None):
         from nvg.ai import load_denoiser
         denoiser = load_denoiser(cfg.path(cfg.ai_model), cfg.path(cfg.ai_weights), cfg.ai_threads, log)
     memory = None
-    if cfg.memory and cfg.raw:
+    engine = None
+    if cfg.core and cfg.raw:
+        from nvg.engine import load as load_engine
+        engine = load_engine(cfg, log)
+    if cfg.memory and cfg.raw and engine is None:
         from nvg.memory import load
         memory = load(cfg, log)
     proc = pl.Processor(cfg, denoiser, log, memory, threaded=True)
@@ -84,6 +91,7 @@ def main(argv=None):
             log(f"kayit baslatilamadi: {e}")
 
     src = FrameSource(cfg, log)
+    src.linear = engine is not None
     n, fails, code = 0, 0, 0
     t0, c0 = time.monotonic(), time.process_time()
     t_prev = 0.0
@@ -109,29 +117,40 @@ def main(argv=None):
                 continue
 
             ts = md.get("SensorTimestamp", 0) / 1e9
-            idx = proc.process(y, min(1.0, ts - t_prev) if 0 < t_prev < ts else 1 / cfg.min_fps,
-                               src.scale)
+            dt = min(1.0, ts - t_prev) if 0 < t_prev < ts else 1 / cfg.min_fps
             t_prev = ts
-            src.set_motion(proc.motion.short)
+            now = engine if engine is not None and src.raw_on else proc
+            if now is engine:
+                try:
+                    idx = engine.process(y, md.get("ExposureTime"), md.get("AnalogueGain"), dt)
+                except Exception as e:                       # goruntu durmasin: klasik modlar surdurur
+                    log(f"0.6 cekirdegi durdu, klasik modlar: {e!r}")
+                    engine, src.linear, now = None, False, proc
+                    from nvg.raw import tone
+                    y = np.float32(tone(y * src.scale))
+            if now is proc:
+                idx = proc.process(y, dt, src.scale)
+            src.set_long(getattr(now, "long", False))
+            src.set_motion(now.short)
             if cfg.rotate:
                 idx = np.rot90(idx, cfg.rotate // 90)
-            frame = proc.lut565[idx]
+            frame = now.lut565[idx]
             if overlay is not None:
-                overlay.draw(frame, osd_text(proc.mode, fps_now))
+                overlay.draw(frame, osd_text(now.mode, fps_now))
             writer.submit(frame)
             n += 1
             if preview is not None and n % 3 == 0:
-                preview.rgb = proc.lut_rgb[idx]
+                preview.rgb = now.lut_rgb[idx]
             if n % cfg.status_every == 0:
                 t1, c1 = time.monotonic(), time.process_time()
                 fps_now = cfg.status_every / (t1 - t0)
-                line = status_line(fps_now, 100 * (c1 - c0) / (t1 - t0), md, proc, src.raw_on)
+                line = status_line(fps_now, 100 * (c1 - c0) / (t1 - t0), md, now, src.raw_on)
                 t0, c0 = t1, c1
                 log(line)
                 if preview is not None:
                     preview.meta = line
             if recorder is not None and recorder.due():
-                recorder.offer(proc.lut_rgb[idx], line)
+                recorder.offer(now.lut_rgb[idx], line)
     except Exception:
         traceback.print_exc()
         code = 1

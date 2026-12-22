@@ -48,7 +48,8 @@ class FrameSource:
         self.cfg, self.log, self._factory = cfg, log, factory
         self.cam = None
         self.raw_on = cfg.raw
-        self.motion = False
+        self.linear = cfg.core         # 0.6 cekirdegi: ham DN ver, pozlamayi cekirdek hesaba katar
+        self.motion = self.slow = False                        # slow: uzun pozlama (set_long)
         self.scale = 1.0               # son karede uygulanan pozlama telafisi
         self._exp, self._gain = 0, 1.0 # son karenin pozlamasi (us) ve analog kazanci
         self._long = None              # duragandaki son pozlama x kazanc
@@ -125,6 +126,17 @@ class FrameSource:
             self.motion = on
             self._settle = 0 if on else 30
 
+    def set_long(self, on):
+        """karanlikta kafa duruyorken core_long_ms pozlama; kare hizi da ona iner. Yalniz 0.6 cekirdegiyle (linear):
+        pozlama farkini o hesaba katar"""
+        if self.cam is None:
+            return
+        on = bool(on and self.raw_on and self.linear and not self.motion)
+        if on != self.slow:
+            us = self.cfg.core_long_ms * 1000
+            self.cam.set_controls({"FrameDurationLimits": (us, us) if on else frame_limits(self.cfg), "ExposureTime": us if on else 0})
+            self.slow = on
+
     def _scale(self):
         """kisa pozlamadaki isik kaybinin telafisi; en fazla uzun/kisa pozlama orani"""
         eg = self._exp * self._gain
@@ -153,7 +165,7 @@ class FrameSource:
             if self.raw_on:
                 try:
                     self.scale = self._scale()
-                    y = rawmod.from_request(req, self.scale)
+                    y = rawmod.from_request(req, self.scale, self.linear)
                 except Exception as e:
                     self._raw_off(e)
             if y is None:
@@ -174,4 +186,4 @@ class FrameSource:
             except Exception:
                 pass
         self.cam = None
-        self.motion = False            # yeniden acilan kamera normal tabloyla baslar
+        self.motion = self.slow = False                        # yeniden acilan kamera normal tabloyla baslar

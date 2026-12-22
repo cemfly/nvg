@@ -68,6 +68,16 @@ class Config:
     dark_map: str = "models/karanlik.npz"                   # sensorun sabit deseni (lens kapali kayit, ai/ham_bak.py)
     ncs2: bool = True
     ncs2_lib: str = "~/ncs2/lib"
+    # 0.6 cekirdegi (nvg/engine.py): her isikta tek hat; yalniz ham veride. memory ve ai'nin yerine gecer
+    core: bool = False
+    core_table: str = "models/nvg_tablo.npz"
+    core_net: str = "models/nvg_cekirdek.onnx"              # kucuk ag; bos ya da yoksa agsiz cekirdek
+    core_floor: float = 0.15       # karanlik yerlerin ekrandaki en dusuk parlakligi (0-0.4)
+    core_detail: float = 1.5       # ayrinti carpani (1 = guclendirme yok)
+    core_long_ms: int = 0          # >0 (oneri 133): karanlikta kafa duruyorken pozlama; goruntu 1.2-3 kat iyilesir, 7.5 FPS'e iner
+    core_threads: int = 3          # C yolunun kullandigi islemci cekirdegi (Pi 4'te 4 var; biri kameraya ve ekrana kalsin)
+    core_net_ms: float = 45.0      # ag adimi ortalamada bundan uzun surerse 30 sn dinlendirilir
+    core_ms: float = 62.0          # butun karenin islenmesi bundan uzun surerse de (15 FPS = 66 ms)
     # yan ozellikler
     osd: bool = True               # ekranin altinda kucuk yazi: mod ve FPS
     osd_scale: int = 2             # yazi boyu: 3x5 piksel harfin kac kati (2 -> 10 piksel)
@@ -111,6 +121,7 @@ class Config:
         if cfg.rotate not in (0, 90, 180, 270):
             raise SystemExit(f"rotate 0/90/180/270 olmali, verilen: {cfg.rotate}")
         cfg.brightness = min(1.0, max(0.05, cfg.brightness))
+        cfg.core_floor = min(0.4, max(0.0, cfg.core_floor))
         return cfg
 
 

@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
-void bin6(const uint16_t *src, long stride, uint32_t *dst, int n)
+__attribute__((visibility("default"))) void bin6(const uint16_t *src, long stride, uint32_t *dst, int n)
 {
     uint16_t row[6 * 256];
     for (int y = 0; y < n; y++) {

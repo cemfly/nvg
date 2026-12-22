@@ -56,6 +56,8 @@ def box_blur(y, n):
     if n <= 1:
         return y
     h, w = y.shape
+    if y.dtype.kind in "uib":                      # 8 bitte ara toplam tasar
+        y = y.astype(np.float32)
     p = np.pad(y, n // 2, mode="edge")
     rows = sum(p[:, i:i + w] for i in range(n))
     return (sum(rows[i:i + h] for i in range(n)) / (n * n)).astype(np.float32, copy=False)
@@ -306,6 +308,10 @@ class Processor:
         dt_ms = (time.perf_counter() - t0) * 1000.0
         self.ai_ms = 0.9 * self.ai_ms + 0.1 * dt_ms if self.ai_ms else dt_ms
         return out
+
+    @property
+    def short(self):
+        return self.motion.short
 
     def _stop_worker(self):
         if self.worker is not None:
